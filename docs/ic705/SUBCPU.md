@@ -699,6 +699,23 @@ the last restart (0x0800381A). 0x0800382E reads UIF; the code spins on it.
 - LMX registers only when the LO (the MHz part) changes, or on power-up
   across 25 MHz (the cached LO was 0).
 
+### 5.8 Frequency Limits
+
+In J version sub CPU, the following frequency limits apply:
+
+Band | Range
+----|------
+HF | 1.6M ~ 26M-1, 28M ~ 30M-1
+50M | 50M ~ 54M
+144M | 144M ~ 146M
+430M | 430M ~ 440M
+
+When the requested frequency falls outside these ranges, the sub CPU will not
+enable the Tx switch.
+
+In E version sub CPU, there is no such limit. The check function becomes a stub
+[FW 0x0800498c]
+
 ## 6. Backlight PWM and outputs
 
 - TIM2 CH1 on PA15 (AF5), PWM mode 1, PSC 0, ARR 415: 16 MHz / 416 =
@@ -745,6 +762,9 @@ PC6, bit 1 VTXS PC7, bit 2 UTXS PC8):
 
 Band (0x08004938, table 0x08004974) uses the dial f without offset.
 
+When the requested frequency falls outside the limits (5.8), the sub CPU will
+not enable the Tx switches (TXS, VTXS, UTXS).
+
 ### 7.4 Inputs only read
 
 EXTSPK (PC14), XFCK (PC15), PD2: section 3.4. IMR0..2: 7.1. SCTRG, SCTXD:
@@ -784,9 +804,6 @@ the requests (R12 = 0x0F, 0x10, 0x1F in turn [TR]). The ladder readings
 3. fOSCin = 64.512 MHz is inferred from K and MULT_WAIT, not read from the
    schematic.
 4. What RESPL resets (LMX CE, PA unit?) is not known.
-5. The TX band check (0x0800498C) is a stub returning 0; the band-edge table
-   at 0x20000130 is never read. Whether Icom builds for other markets fill
-   it in is not known.
 6. State 2 (after `fb a4`): its purpose on the RZ side (keys and backlight
    without the radio?) is inferred.
 7. PA2/PA3 (SUBTXD/SUBRXD) are plain GPIO in the application; maybe a

@@ -32,7 +32,8 @@ At start-up the link driver runs `0x201211B4` [FW, main] (called from
 
 The stock sub app reports the constant "120E00101E00" in block bytes
 0x03..0x0E (SUBCPU.md 4.2). So a healthy stock sub gives "1.20-E00" and
-"1.01-E00".
+"1.01-E00". The first four characters of the second field, "1.01", are
+displayed on the Version Information page.
 
 The second string therefore tells three states apart:
 
@@ -50,7 +51,9 @@ the flag byte 0x203802D7 (G+0x1B, G = 0x203802BC) when all of these hold:
 1. The firmware package holds a sub image: the word at serial-flash offset
    0x00262000 (or 0x00852000, see 5.1) is not 0.
 2. The app string passes `0x2006B1DC` [FW, main]: if its character 5 is 'J',
-   characters 6..7 must be "SP". Any other character 5 passes.
+   characters 6..7 must be "SP". Any other character 5 passes. J-version sub
+   CPU firmware other than "JSP" removes the handler for the `fb a2 a2 fe`
+   update instruction, so the main firmware does not start an update for it.
 3. The app string is not "1.20-E00". This is the version that this main
    firmware carries, a literal at [FW 0x2006C518, main].
 4. The second string is not "0.00-000". A dead sub is not updated.
@@ -544,11 +547,7 @@ state, and start with its Thumb entry address.
    from the timer set-up.
 2. Which message index each warning code and `0x200910F4` / `0x20091120`
    show. The string addresses are known; the table links are not traced.
-3. What the sub's second version field "1.01-E00" stands for (the app sends
-   the constant "120E00101E00").
-4. Why the region check treats 'J' versions other than "JSP" as "do not
-   update".
-5. The real length of the busy-wait unit `0x20072CE4` and of the loader's
+3. The real length of the busy-wait unit `0x20072CE4` and of the loader's
    byte timeout (0x5AA8A polls).
-6. The SD-card path [FW 0x2006E59C, main] (`final_0f = 0`), not traced.
-7. Whether the emulator should reset the sub on the post-update SCRES pulse.
+4. The SD-card path [FW 0x2006E59C, main] (`final_0f = 0`), not traced.
+5. Whether the emulator should reset the sub on the post-update SCRES pulse.
