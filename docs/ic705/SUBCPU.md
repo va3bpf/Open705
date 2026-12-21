@@ -60,8 +60,8 @@ ports the same way [FW 0x080022BA, loader 0x080008F0]. RCC_IOPENR |= 0x8F
 |---|---|---|---|
 | PA0 | KI0 | analog | key ladder 0, ADC ch0 |
 | PA1 | KI1 | analog | key ladder 1, ADC ch1 |
-| PA2 | (SUBTXD) [inferred] | output, low | not used by the application |
-| PA3 | SUBRXD | input | not used by the application |
+| PA2 | SUBTXD | output, low | not used by the application; USART2_TX of the ST ROM bootloader on CP901 (7.5) |
+| PA3 | SUBRXD | input | not used by the application; USART2_RX of the ST ROM bootloader on CP901 (7.5) |
 | PA4 | VIN_ | analog | ADC ch4 |
 | PA5 | TEMP | analog | ADC ch5 |
 | PA6 | ALCL | analog | ADC ch6 |
@@ -770,6 +770,58 @@ not enable the Tx switches (TXS, VTXS, UTXS).
 EXTSPK (PC14), XFCK (PC15), PD2: section 3.4. IMR0..2: 7.1. SCTRG, SCTXD:
 section 2.
 
+### 7.5 Factory jig CP901: the ST ROM bootloader
+
+The service manual shows an 8-pin jig connector, CP901 ("8PIN-JIGU") [SM]:
+
+| Pin | Net | IC901 |
+|---|---|---|
+| 1 | VCC (from MAIN UNIT 1/8) | supply |
+| 2 | SUBTXD | PA2 (USART2_TX) |
+| 3 | SUBRXD | PA3 (USART2_RX) |
+| 4 | BOOT0 | BOOT0 |
+| 5..8 | GND | |
+
+The application leaves PA2/PA3 as plain GPIO (1.3), so this port is most
+likely how the sub is programmed in the factory [inferred]. With BOOT0 high
+at reset, an STM32L051 runs ST's system-memory bootloader, which takes
+USART1 (PA9/PA10), USART2 (PA2/PA3) and SPI (ST AN2606). The ROM bootloader
+does not depend on Icom's 8 KiB loader or on the application, so it works
+on any sub, including J versions whose application ignores `fb a2 a2 fe`
+(SUBCPU_UPDATE.md 1.2) [inferred, not tried on a radio].
+
+How to use it:
+
+1. Open the radio. Pull pin 4 (BOOT0) up to pin 1 (VCC) through about
+   10 kΩ.
+2. Connect a 3.3 V USB-UART: adapter TX to pin 3, RX to pin 2, GND to pins
+   5..8. Do not feed the adapter's 3.3 V into pin 1 while the radio is on:
+   VCC is the radio's own 3.3 V. (The TX/RX direction is read from the net
+   names; swap pins 2 and 3 if nothing answers.)
+3. Reset the sub: switch the radio off and on (the main CPU also pulses
+   SCRES at boot, SUBCPU_UPDATE.md 1.4). The stock main firmware then shows
+   "SUB CPU is not working"; that is expected.
+4. Talk to it with `stm32flash` or STM32CubeProgrammer (UART, 8E1, the ST
+   USART protocol of AN3155).
+5. Remove the pull-up afterwards, so the sub boots from flash again.
+
+Readout protection decides what can be done:
+
+- RDP level 0: the whole 64 KiB flash can be read (back it up first), then
+  written with any image.
+- RDP level 1: Read Memory and Write Memory are refused. Readout Unprotect
+  clears it but mass-erases the flash, so the original image is lost. Any
+  image (E version, or ours) can still be written afterwards.
+
+Icom's code never writes the option bytes: aux2 and aux1 use only the
+PEKEY/PRGKEY flash unlock, never OPTKEY [FW]. Whether the factory set RDP
+is not known. So the first test should be Get, Get ID and one Read Memory,
+without writing anything.
+
+SWD (PA13 SWDIO, PA14 SWCLK) is the other way in, with the same RDP rules.
+Where those two nets come out on the board is not shown in the p86 extract
+read so far.
+
 ## 8. ADC readings on request
 
 | R12 bit | Channel | Net [SM] | Block bytes |
@@ -806,8 +858,9 @@ the requests (R12 = 0x0F, 0x10, 0x1F in turn [TR]). The ladder readings
 4. What RESPL resets (LMX CE, PA unit?) is not known.
 6. State 2 (after `fb a4`): its purpose on the RZ side (keys and backlight
    without the radio?) is inferred.
-7. PA2/PA3 (SUBTXD/SUBRXD) are plain GPIO in the application; maybe a
-   loader or factory UART.
+7. PA2/PA3 (SUBTXD/SUBRXD) are the factory UART on CP901 (7.5). Not yet
+   tried on a radio: whether the ROM bootloader answers there, and whether
+   the factory set readout protection.
 8. The send buffer (0x20000008) is 60 bytes. A whole-block report with
    several escaped bytes could run past it; not seen in practice.
 9. 0x2000022F bit 7 is cleared by the FP code but never read. TIM21
