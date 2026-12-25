@@ -271,13 +271,25 @@ void link_tx_start(void)
 
 static void play(int w);
 
+/* The microphone's level to the vocoders: -12 dB against FM's. FM takes
+   the same audio through its pre-emphasis (about 0.3 at 300 Hz) and
+   clips it at full deviation (tx.c); the vocoders pass their input's
+   level on as it is and only D-STAR's has a ceiling (about -16 dBFS rms
+   out). Speech that just reaches FM's full deviation (codec2's ve9qrp
+   and hts1a, simulated) is at -14 dBFS rms with peaks at +7 to +11 dBFS,
+   0.6 % of it clipped: as was sent in DMR, NXDN, YSF and P25 [a user's
+   report, 0.6.0: "much too sensitive" there, D-STAR "not bad", FM
+   "great"]. With 0.25 it is at -26 dBFS rms, peaks -3 dBFS: the speech
+   level of codec2's own samples. One MIC GAIN then suits all modes. */
+#define DV_MIC 0.25f
+
 float link_tx(float mic)
 {
   float v;
 
   rates();
   play(link_play_word);
-  if (dec_put(&d_mic, mic * 32768.0f, &v))
+  if (dec_put(&d_mic, mic * (DV_MIC * 32768.0f), &v))
     link_out = sample_word(LINK_TAG_MIC, v);
   return y_tx * (LINK_DEV_FULL / 32768.0f);
 }
