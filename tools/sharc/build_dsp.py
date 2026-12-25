@@ -40,7 +40,7 @@ REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src" / "dsp"
 
 TOOLCHAIN_URL = "https://github.com/va3bpf/sharc-toolchain.git"
-TOOLCHAIN_REV = "0e55aca69568d8dfb5d52cb4c954e60b5a975e47"   # main, as published
+TOOLCHAIN_REV = "0ceb97b3743aa570e2b93f899d1781d7fb22e52a"   # main, as published
 # built once per machine, shared by every copy of the repository
 TOOLCHAIN_DIR = Path.home() / ".cache" / "open705" / f"sharc-toolchain-{TOOLCHAIN_REV[:12]}"
 
