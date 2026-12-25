@@ -2272,6 +2272,13 @@ static void tx_bias_of(int band, uint8_t *f, uint8_t *d)
         *d = (uint8_t)radio_tx_didv;
 }
 volatile int radio_want_tx = -1;        /* seconds to transmit, 0 stop; -1 nothing asked */
+volatile uint32_t radio_split_hz;
+volatile int radio_split_mode = -1;
+volatile int radio_tx_away;
+/* a transmission elsewhere (SPLIT, or the station with RIT on): where the
+ * receiver goes back to after it; back_mode -1: nowhere, it stayed */
+static uint32_t back_hz;
+static int back_mode = -1, back_rit;
 volatile int radio_tx_hold, radio_tx_end;       /* radio.h: a digital mode's terminator */
 #define TX_TAIL_MAX_MS 800              /* its time at most (P25: up to two LDUs, 360 ms, and a TDU) */
 volatile int radio_want_dsp_flash;      /* 1: boot the SHARC from its flash (stock's program) */
@@ -2623,7 +2630,10 @@ static int tx_poll(void)
     }
     if (want >= 0) {
         radio_want_tx = -1;
-        const char *missing = want > 0 && radio_tx_check ? radio_tx_check(radio.mode) : 0;
+        /* where it goes out: the other VFO with SPLIT, else the station */
+        uint32_t tx_hz = radio_split_hz ? radio_split_hz : radio.hz;
+        int tx_mode = radio_split_hz && radio_split_mode >= 0 ? radio_split_mode : radio.mode;
+        const char *missing = want > 0 && radio_tx_check ? radio_tx_check(tx_mode) : 0;
 
         /* the battery nearly empty and no DC: the PA's supply is the
          * battery (USB only charges it), and gives no power [HW,
@@ -2633,12 +2643,12 @@ static int tx_poll(void)
             radio_tx_refused_band = 1;
             radio_tx_refusals++;
             LOGW("TX refused: the battery at %d mV, no DC", charger.vbat_mv);
-        } else if (want > 0 && !radio_tx.on && !tx_path_at(radio.hz)) {
+        } else if (want > 0 && !radio_tx.on && (!tx_path_at(tx_hz) || !radio_mode_ok(tx_mode, tx_hz))) {
             radio_tx_refused = "200-400 MHz: receive only";
             radio_tx_refused_band = 1;
             radio_tx_refusals++;
-            LOGW("TX refused: no transmit path at %lu.%06lu MHz", (unsigned long)(radio.hz / 1000000),
-                 (unsigned long)(radio.hz % 1000000));
+            LOGW("TX refused: no transmit path at %lu.%06lu MHz", (unsigned long)(tx_hz / 1000000),
+                 (unsigned long)(tx_hz % 1000000));
         } else if (missing && !radio_tx.on) {  /* who we are not set: no transmission */
             radio_tx_refused = missing;
             radio_tx_refused_band = 0;
@@ -2647,6 +2657,14 @@ static int tx_poll(void)
         } else if (want > 0 && !radio_tx.on && radio.rx) {
             if (want > 30 && !by_ptt)
                 want = 30;
+            if (tx_hz != radio.hz || tx_mode != radio.mode || radio.rit_on) {
+                back_hz = radio.hz;     /* the receiver's, for after */
+                back_mode = radio.mode;
+                back_rit = radio.rit_on;
+                radio_tx_away = 1;      /* before radio.hz changes (the gui task may run any time) */
+                radio.rit_on = 0;
+                radio_set(tx_hz, tx_mode);
+            }
             for (int i = 0; i < 3; i++)
                 radio_tx.max[i] = 0;
             radio_tx.alcl_max = 0, radio_tx.alcl_min = 0x3FFF;
@@ -2705,6 +2723,12 @@ static int tx_poll(void)
     radio_tx_end = 0;
     memcpy(radio_tx.sub_tx, sublink_regs() + 0x20, sizeof radio_tx.sub_tx);
     tx_off();
+    if (back_mode >= 0) {               /* SPLIT, RIT: the receiver back where it was */
+        radio.rit_on = back_rit;
+        radio_set(back_hz, back_mode);
+        back_mode = -1;
+        radio_tx_away = 0;
+    }
     radio_tx.on = 0;
     radio_tx_fold = RADIO_FOLD_NONE;
     radio_tx_swr = -1;
