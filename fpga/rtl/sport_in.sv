@@ -8,11 +8,20 @@
 // count is audio_clocks.sv's: BCLK is count[1], FRM is ~count[7]. The
 // line goes through one flip-flop first (it comes from the SHARC's clock
 // domain), then a bit is taken at count[1:0] = 10, where BCLK has just
-// risen in the delayed copy. With the one-bit delay the 64 bits of a
-// frame are BCLKs 1 .. 32 (slot 1, FRM high: count 0 .. 127) and 33 ..
-// 64 (slot 0; the 64th is BCLK 0 of the next frame). So when BCLK 0's bit
-// is in, at count 3, the register holds slot 1 then slot 0: both are
-// taken there, and got pulses for one clock.
+// risen in the delayed copy: BCLK k's bit (k = count[7:2]) at count 4k + 2.
+//
+// A frame is slot 0 (FRM low, count 128 .. 255) and then slot 1 (FRM high,
+// count 0 .. 127 of the next round), as sport_out.sv sends it: I2S's left
+// then right, the SHARC's I then Q of one sample. With the one-bit delay
+// slot 0's bits are taken at counts 134 .. 254 and 2, slot 1's at 6 ..
+// 130. So at count 131 the register holds one frame, slot 0 then slot 1:
+// both are taken there, and got pulses for one clock.
+//
+// (Until 2026-12-24 they were taken at count 3, where the register holds
+// slot 1 and then the NEXT frame's slot 0: each I went out with the
+// previous sample's Q, a 1/48 kHz skew between I and Q that left the
+// opposite sideband only ~14-20 dB down in SSB. Found by Bruce W1BAW,
+// Open705 issue #75.)
 `default_nettype none
 
 module sport_in (
@@ -31,9 +40,9 @@ module sport_in (
         got <= 1'b0;
         if (count[1:0] == 2'b10)
             sr <= {sr[62:0], sd1};
-        if (count == 8'd3) begin
-            slot1 <= sr[63:32];
-            slot0 <= sr[31:0];
+        if (count == 8'd131) begin
+            slot0 <= sr[63:32];         // I, the older half
+            slot1 <= sr[31:0];          // Q
             got   <= 1'b1;
         end
     end
