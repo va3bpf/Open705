@@ -46,10 +46,11 @@ Open705 是 Icom IC-705 的开源替代固件，覆盖电台的全部可编程�
 | 发射 | HF 至 50 MHz、144 MHz、430 MHz，各波段已在假负载上验证；FM、数字模式；SSB 和 AM 有 ALC，SSB 有 COMP；CW 有电键和自动键（Iambic A/B、BUG、STRAIGHT）、侧音、BK-IN 半插入 | 话筒增益校准、TBW（固定 300–2700 Hz）；CW 全插入和电键存储；RTTY 的 FSK |
 | 数字语音 | D-STAR、DMR、YSF、P25、NXDN、M17 收发，声码器运行在 ARM 上；FreeDV 700D/700E/1600 收发（codec2，FIL 选子模式）；呼号和各模式 ID 在 SET > My Station；接收记录 | |
 | 显示与操作 | 原厂布局的主屏幕和触摸；主旋钮、按键和各旋钮；条形表（Po、SWR、ALC、COMP、VD、ID）；频谱和瀑布图 | 界面字体只有 Regular 字重 |
+| 记忆与 VFO | VFO A/B（A/B、A=B）；SPLIT，可跨波段、跨模式；100 组 × 100 个记忆信道（MW、M-CLR、M→VFO、信道名），存在卡上的 MEMORY.CSV，可在电脑上编辑；RIT 只移动接收频率 | CALL 信道；SELECT 和扫描；XIT |
 | 音频 | 喇叭、立体声耳机（状态栏显示耳机图标）、蓝牙耳机 | USB 音频 |
 | 连接 | Wi-Fi 网页和命令行（TCP 7050）、TCI 仅接收（TCP 40001，默认关闭）；蓝牙耳机音频和 PTT；GPS 卫星图、网格坐标、GPS 时间 | 网页发射；CI-V（USB 和网络），RS-BA1 和 Icom 应用无法连接；蓝牙配对新设备（原厂配对过的耳机可直接用） |
 | 电源 | 开机充电；电量、电压、电流；电量低时提示，电池耗尽且没有 DC 时不发射 | |
-| 菜单 | SET 中的 Function、Time Set、WLAN Set、My Station、Battery；SCOPE、CS、CD、GPS、KEYER | SET 的其余分组；AUDIO、VOICE、METER、SWR、MEMORY、SCAN、MPAD、RECORD、DV MEMORY、DV A-RPLY、DV GW、PICTURE、DTMF、PRESET；SPEECH、CALL、MPAD、SCAN 键 |
+| 菜单 | SET 中的 Function、Time Set、WLAN Set、My Station、Battery；SCOPE、MEMORY、CS、CD、GPS、KEYER | SET 的其余分组；AUDIO、VOICE、METER、SWR、SCAN、MPAD、RECORD、DV MEMORY、DV A-RPLY、DV GW、PICTURE、DTMF、PRESET；SPEECH、CALL、MPAD、SCAN 键 |
 
 ### Open705 的 FPGA（测试中）
 

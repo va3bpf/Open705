@@ -4,6 +4,8 @@
 
 #define taskENTER_CRITICAL()
 #define taskEXIT_CRITICAL()
+#define vTaskSuspendAll()
+#define xTaskResumeAll() ((void)0)
 
 /* the scheduler's clock, 1 ms a tick: a test moves it on */
 #include <stdint.h>

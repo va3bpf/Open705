@@ -54,7 +54,8 @@
             { "type": "label", "style": "tag", "x": 276, "y": 0, "bind": "tag_nr" },
             { "type": "label", "style": "tag", "x": 304, "y": 0, "bind": "tag_att" },
             { "type": "label", "style": "tag", "x": 338, "y": 0, "bind": "tag_agc" },
-            { "type": "label", "style": "tag", "x": 386, "y": 0, "bind": "tag_split" },
+            // SPLIT in amber: it changes where a transmission goes
+            { "type": "label", "style": "tag", "color": "amber", "x": 386, "y": 0, "bind": "tag_split" },
           ] },
         // WFM's RDS where the tags above are (none of them in WFM): the
         // station's name in a fixed width (8 characters: a name that
@@ -67,8 +68,13 @@
         { "type": "label", "font": "semi_14", "color": "amber", "align": "top_right",
           "x": -6, "y": 23, "bind": "rit" },
 
-        // the VFO and the tuning step, at the right: in one place whether
-        // the scope is enlarged or not
+        // SPLIT: the other VFO's frequency (where a transmission goes)
+        // over the VFO, small, as stock's
+        { "type": "label", "font": "semi_14", "color": "fg", "align": "top_right",
+          "x": -6, "y": 38, "bind": "split_hz" },
+
+        // the VFO ("VFO A", "VFO B", "MEMO") and the tuning step, at the
+        // right: in one place whether the scope is enlarged or not
         { "type": "label", "font": "bold_16", "color": "fg", "align": "top_right",
           "x": -6, "y": 54, "bind": "vfo" },
         { "type": "label", "style": "side", "align": "top_right", "x": -6, "y": 70, "bind": "step" },
@@ -82,9 +88,21 @@
             // over the digits: y 11 puts their top at 19)
             { "type": "freq", "id": "freq", "align": "top_right", "x": -100, "y": 11, "bind": "freq" },
 
+            // the memory channel chosen under the VFO, as stock's: the group
+            // small, the channel large; BLANK under them when it is
+            { "type": "label", "font": "bold_18", "color": "fg", "align": "top_right",
+              "x": -6, "y": 44, "bind": "mem_ch" },
+            { "type": "label", "font": "semi_14", "color": "dim", "align": "top_right",
+              "x": -36, "y": 48, "bind": "mem_group" },
+            { "type": "label", "font": "semi_12", "color": "dim", "align": "top_right",
+              "x": -6, "y": 64, "bind": "mem_blank" },
+
             // the meter's scale from the frequency's left end to between its 10 and
             // 1 kHz digits (its tag before it)
             { "type": "meter", "x": 38, "y": 67, "w": 249, "bind": "meter" },
+            // on a memory channel: its name right of the meter (stock's place)
+            { "type": "label", "font": "semi_14", "color": "dim", "x": 296, "y": 74, "w": 120,
+              "bind": "mem_name" },
 
             // while transmitting: the meters in figures, beside the meter;
             // the figures right-aligned in two columns (their units in line,
@@ -121,6 +139,10 @@
             // meter, to the tuning step (call_ui.c moves the frequency up)
             { "type": "panel", "id": "call_row_x", "x": 156, "y": 39, "w": 258, "h": 22, "bg": "none" },
           ] },
+
+        // a touch on the VFO and the channel: the VFO/MEMORY popup (over
+        // them, so last of the things there)
+        { "type": "panel", "x": 396, "y": 50, "w": 84, "h": 56, "bg": "none", "tap": "vfo_memo" },
 
         // (its frame's foot 2 px over the soft keys)
         { "type": "scope", "id": "scope", "y": 144, "h": 95, "expd_y": 88 },

@@ -83,6 +83,15 @@ struct settings {
      * may hold the struct's old padding here: radio.c takes only FDV_*
      * values, else 700D */
     uint8_t fdv_mode;
+    /* the VFOs and the memory channels (app/radio_ui.c, app/memory.h), from
+     * byte 224; files before them: 0, VFO A as it was, no channel */
+    uint8_t vfo;                        /* the VFO in use: 0 A, 1 B */
+    uint8_t memo;                       /* 1: on a memory channel (MEMO), not a VFO */
+    uint8_t split;                      /* 1: SPLIT, transmitting on the other VFO */
+    uint8_t mem_group, mem_ch;          /* the memory channel chosen, 0..99 each */
+    uint8_t vfo_mode[2];                /* each VFO's mode, RADIO_* + 1; 0 none yet */
+    uint8_t old_padding5[1];            /* (kept 0) */
+    uint32_t vfo_hz[2];                 /* each VFO's frequency; 0 none yet */
 };
 
 /* the remote task, once the card is open: the newer good file, or the

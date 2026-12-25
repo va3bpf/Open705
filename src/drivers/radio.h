@@ -11,6 +11,10 @@
 enum { RADIO_LSB, RADIO_USB, RADIO_CW, RADIO_CWR, RADIO_RTTY, RADIO_AM, RADIO_FM, RADIO_WFM,
        RADIO_DV, RADIO_DMR, RADIO_YSF, RADIO_P25, RADIO_M17, RADIO_NXDN48, RADIO_NXDN96,
        RADIO_FDV, RADIO_MODES };
+/* their names, as the screen shows them and MEMORY.CSV holds them:
+ * static const char *const names[RADIO_MODES] = RADIO_MODE_NAMES; */
+#define RADIO_MODE_NAMES { "LSB", "USB", "CW", "CW-R", "RTTY", "AM", "FM", "WFM", \
+                           "DV", "DMR", "YSF", "P25", "M17", "NXDN-N", "NXDN", "FreeDV" }
 
 /* a digital voice mode: received through FM's front end, demodulated and
  * decoded on the ARM, our DSP program its front end */
@@ -151,6 +155,16 @@ int radio_rx_led(void);                /* 1: the RX LED on (squelch open, or a d
  * radio_tx_drive, when 0..FF, the drive by hand instead (-1: from the
  * power). */
 extern volatile int radio_want_tx, radio_want_dsp_flash;
+/* SPLIT (app/radio_ui.c): radio_split_hz not 0, a transmission goes out
+ * there in radio_split_mode (the other VFO's), and the receiver comes back
+ * after. Without it, it goes out on the station as shown: RIT moves only
+ * the receiver, as stock's. Taken when a transmission starts. */
+extern volatile uint32_t radio_split_hz;
+extern volatile int radio_split_mode;
+/* 1 from just before the receiver moves to the transmit frequency (SPLIT,
+ * RIT) until it is back: radio.hz is not the station's meanwhile, so the
+ * VFO must not follow it */
+extern volatile int radio_tx_away;
 /* radio_hold = 1: radio_poll() stops using the DSP link (once a
  * transmission is over) and sets radio_held, so that the remote task may
  * reconfigure the FPGA ("fpga", remote/dsp_cmd.c); 0: it goes on. */

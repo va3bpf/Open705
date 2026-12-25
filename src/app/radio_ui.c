@@ -55,6 +55,8 @@
 #include "errors.h"
 #include "freq.h"
 #include "func_popup.h"
+#include "memory.h"
+#include "vm_popup.h"
 #include "gps.h"
 #include "ts_popup.h"
 #include "keys.h"
@@ -134,10 +136,7 @@ static const struct band_key {
 };
 #define KEY_GENE 11
 
-static const char *const mode_names[RADIO_MODES] = {
-    "LSB", "USB", "CW", "CW-R", "RTTY", "AM", "FM", "WFM",
-    "DV", "DMR", "YSF", "P25", "M17", "NXDN-N", "NXDN", "FreeDV",
-};
+static const char *const mode_names[RADIO_MODES] = RADIO_MODE_NAMES;
 
 int radio_ui_band_key(uint32_t hz)
 {
@@ -196,6 +195,8 @@ void radio_ui_remember(struct settings *s)
 
     s->hz = radio.hz;
     s->mode = (uint8_t)(radio.mode + 1);
+    if (s->memo)
+        return;                         /* a memory channel: not where the band was left */
     s->band_hz[k] = radio.hz;
     s->band_mode[k] = (uint8_t)(radio.mode + 1);
 }
@@ -329,6 +330,354 @@ static uint32_t rx_hz(void)
     return rit_on_now() ? (uint32_t)((int32_t)tuned() + rit_now()) : tuned();
 }
 
+/* ------------------------------------------------------------ the VFOs and memory channels */
+
+/* As stock's: two VFOs, A and B, each with its frequency and mode; and the
+ * memory channels (memory.h), 100 groups of 100. The radio is on one VFO
+ * or on a channel (MEMO); the settings say which (vfo, memo), the channel
+ * chosen (mem_group, mem_ch, also while on a VFO: MW writes there), each
+ * VFO's place (vfo_hz, vfo_mode), and SPLIT (transmitting on the other
+ * VFO, drivers/radio.c radio_split_hz).
+ *
+ * The radio itself has one frequency and mode (radio.hz, radio.mode);
+ * vfo_track keeps the VFO in use following it. On a channel, any change of
+ * frequency or mode (the dial is the channels' there, but a band key, the
+ * mode popup, TCI) makes it a VFO again, starting from there, as stock's
+ * keys do. */
+
+static void settings_now(struct settings *s)
+{
+    settings_get(s);
+    if (s->vfo > 1)
+        s->vfo = 0;
+    if (s->mem_group >= MEMORY_GROUPS)
+        s->mem_group = 0;
+    if (s->mem_ch >= MEMORY_CHANNELS)
+        s->mem_ch = 0;
+}
+
+static int memo_on(void)
+{
+    struct settings s;
+
+    settings_get(&s);
+    return s.memo;
+}
+
+/* SPLIT and on a VFO (stock: off on a channel) */
+static int split_on(void)
+{
+    struct settings s;
+
+    settings_get(&s);
+    return s.split && !s.memo;
+}
+
+/* the radio to @hz in @mode (the frequency's own mode if @mode cannot be
+ * used there); nothing if the radio cannot go there */
+static void go_to(uint32_t hz, int mode)
+{
+    if (!hz || !radio_can_tune(hz))
+        return;
+    if (mode < 0 || mode >= RADIO_MODES || !radio_mode_ok(mode, hz))
+        mode = default_mode(hz);
+    radio_request(hz, mode);
+}
+
+/* the VFO in use, where the radio is (not while on a channel) */
+static void vfo_keep(struct settings *s)
+{
+    if (!s->memo) {
+        s->vfo_hz[s->vfo] = tuned();
+        s->vfo_mode[s->vfo] = (uint8_t)(tuned_mode() + 1);
+    }
+}
+
+/* VFO A (0) or B (1), or the one in use (-1); a VFO not used yet starts
+ * where the radio is */
+static void vfo_go(int v)
+{
+    struct settings s;
+
+    settings_now(&s);
+    vfo_keep(&s);
+    if (v < 0)
+        v = s.vfo;
+    if (!s.vfo_hz[v]) {
+        s.vfo_hz[v] = tuned();
+        s.vfo_mode[v] = (uint8_t)(tuned_mode() + 1);
+    }
+    s.vfo = (uint8_t)v;
+    s.memo = 0;
+    settings_set(&s);
+    go_to(s.vfo_hz[v], s.vfo_mode[v] - 1);
+}
+
+/* A=B (stock: A/B held): the other VFO where this one is */
+static void vfo_equal(void)
+{
+    struct settings s;
+
+    settings_now(&s);
+    s.vfo_hz[!s.vfo] = tuned();
+    s.vfo_mode[!s.vfo] = (uint8_t)(tuned_mode() + 1);
+    settings_set(&s);
+    menu_ui_note(s.vfo ? "B=A" : "A=B");
+}
+
+/* onto channel @ch of @group (the VFO kept first); 0 if it is blank */
+static int memo_go(int group, int ch)
+{
+    struct settings s;
+    struct memory_ch m;
+
+    if (!memory_get(group, ch, &m))
+        return 0;
+    settings_now(&s);
+    vfo_keep(&s);
+    s.memo = 1;
+    s.mem_group = (uint8_t)group;
+    s.mem_ch = (uint8_t)ch;
+    settings_set(&s);
+    go_to(m.hz, m.mode);
+    return 1;
+}
+
+/* MEMO: the channel chosen, or the next written one in its group */
+static void memo_enter(void)
+{
+    struct settings s;
+    int c;
+
+    settings_now(&s);
+    if (memo_go(s.mem_group, s.mem_ch))
+        return;
+    if ((c = memory_next(s.mem_group, s.mem_ch, 1)) < 0 || !memo_go(s.mem_group, c))
+        menu_ui_note("No memory channel in this group");
+}
+
+/* on a channel: @steps written channels on, round the group */
+static void memo_step(int steps)
+{
+    struct settings s;
+    int c;
+
+    settings_now(&s);
+    c = s.mem_ch;
+    for (int i = 0; i < (steps < 0 ? -steps : steps); i++)
+        if ((c = memory_next(s.mem_group, c, steps > 0 ? 1 : -1)) < 0)
+            return;
+    if (c != s.mem_ch)
+        memo_go(s.mem_group, c);
+}
+
+/* MW (held): the radio's frequency and mode into the channel chosen, its
+ * name kept */
+static void mem_write(void)
+{
+    struct settings s;
+    struct memory_ch m;
+    char t[32];
+
+    settings_now(&s);
+    memory_get(s.mem_group, s.mem_ch, &m);
+    m.hz = tuned();
+    m.mode = (uint8_t)tuned_mode();
+    if (memory_put(s.mem_group, s.mem_ch, &m) < 0) {
+        menu_ui_note("Memory full");
+        return;
+    }
+    lv_snprintf(t, sizeof t, "Written: %02d-%02d", s.mem_group, s.mem_ch);
+    menu_ui_note(t);
+}
+
+/* M-CLR (held, on a channel): the channel blank; the next written one, or
+ * the VFO when there is none */
+static void mem_clear(void)
+{
+    struct settings s;
+    struct memory_ch m;
+    int c;
+
+    settings_now(&s);
+    if (!s.memo)
+        return;
+    memset(&m, 0, sizeof m);
+    memory_put(s.mem_group, s.mem_ch, &m);
+    if ((c = memory_next(s.mem_group, s.mem_ch, 1)) >= 0)
+        memo_go(s.mem_group, c);
+    else
+        vfo_go(-1);
+}
+
+/* M->VFO: the channel chosen into the VFO in use, and onto the VFO */
+static void mem_to_vfo(void)
+{
+    struct settings s;
+    struct memory_ch m;
+
+    settings_now(&s);
+    if (!memory_get(s.mem_group, s.mem_ch, &m))
+        return;
+    s.vfo_hz[s.vfo] = m.hz;
+    s.vfo_mode[s.vfo] = (uint8_t)(m.mode + 1);
+    s.memo = 0;
+    settings_set(&s);
+    go_to(m.hz, m.mode);
+}
+
+/* SPLIT on / off (FUNCTION): the other VFO where this one is, if it was
+ * never used */
+static void split_toggle(void)
+{
+    struct settings s;
+
+    settings_now(&s);
+    if (s.memo)
+        return;
+    if (!s.vfo_hz[!s.vfo]) {
+        s.vfo_hz[!s.vfo] = tuned();
+        s.vfo_mode[!s.vfo] = (uint8_t)(tuned_mode() + 1);
+    }
+    s.split = !s.split;
+    settings_set(&s);
+}
+
+/* Each round: the VFO in use follows the radio, once it has settled (a
+ * change asked for is carried out); on a channel, a change made elsewhere
+ * leaves it. And SPLIT's transmit frequency to the radio. */
+static void vfo_track(void)
+{
+    struct settings s;
+    struct memory_ch m;
+    uint32_t hz = radio.hz;
+    int mode = radio.mode;
+
+    settings_now(&s);
+    if (s.split && !s.memo && s.vfo_hz[!s.vfo]) {
+        radio_split_mode = s.vfo_mode[!s.vfo] ? s.vfo_mode[!s.vfo] - 1 : -1;
+        radio_split_hz = s.vfo_hz[!s.vfo];
+    } else {
+        radio_split_hz = 0;
+    }
+    if (!radio.rx || !hz || radio_tx.on || radio_tx_away || tuned() != hz || tuned_mode() != mode)
+        return;
+    if (s.memo) {
+        if (!memory_loaded())
+            return;                     /* the channels are not read yet */
+        if (memory_get(s.mem_group, s.mem_ch, &m) && m.hz == hz && m.mode == mode)
+            return;                     /* on it */
+        s.memo = 0;                     /* moved away: a VFO again, from here */
+    } else if (s.vfo_hz[s.vfo] == hz && s.vfo_mode[s.vfo] == mode + 1) {
+        return;
+    }
+    s.vfo_hz[s.vfo] = hz;
+    s.vfo_mode[s.vfo] = (uint8_t)(mode + 1);
+    settings_set(&s);
+}
+
+/* the menu's MEMORY list: a channel touched (menu_ui.c). On a VFO it is
+ * the one chosen (MW writes there); on a channel the radio goes there. */
+int radio_ui_mem_choose(int group, int ch)
+{
+    struct settings s;
+
+    settings_now(&s);
+    if (s.memo)
+        return memo_go(group, ch);
+    s.mem_group = (uint8_t)group;
+    s.mem_ch = (uint8_t)ch;
+    settings_set(&s);
+    return 1;
+}
+
+/* the menu's MEMORY MENU > Memory Write: the radio's frequency and mode
+ * into channel @ch of @group, its name kept */
+int radio_ui_mem_write(int group, int ch)
+{
+    struct memory_ch m;
+
+    memory_get(group, ch, &m);
+    m.hz = tuned();
+    m.mode = (uint8_t)tuned_mode();
+    return memory_put(group, ch, &m);
+}
+
+/* ---- the VFO/MEMORY popup (vm_popup.h) */
+
+static void vm_state(struct ui_vm_state *st)
+{
+    struct settings s;
+    struct memory_ch m;
+    int written;
+
+    settings_now(&s);
+    written = memory_get(s.mem_group, s.mem_ch, &m);
+    memset(st, 0, sizeof *st);
+    st->memo = s.memo;
+    st->enabled[UI_VM_VFO] = st->enabled[UI_VM_MEMO] = radio.rx;
+    st->enabled[UI_VM_GROUP] = true;
+    st->enabled[UI_VM_AB] = radio.rx && !s.memo;
+    st->enabled[UI_VM_MW] = radio.rx;
+    st->enabled[UI_VM_MCLR] = s.memo;
+    st->enabled[UI_VM_MVFO] = written;
+    format(st->where, sizeof st->where, "%s", where_text());
+    /* CALL (the call channels) and SELECT (the channels a scan visits):
+     * not yet */
+}
+
+static void vm_tapped(enum ui_vm_key k, int held)
+{
+    struct ui_vm_state st;
+
+    switch (k) {
+    case UI_VM_VFO: vfo_go(-1); break;
+    case UI_VM_MEMO: memo_enter(); break;
+    case UI_VM_AB:                      /* the other VFO; held: A=B */
+        if (held) {
+            vfo_equal();
+        } else {
+            struct settings s;
+
+            settings_now(&s);
+            vfo_go(!s.vfo);
+        }
+        break;
+    case UI_VM_MW:
+        if (held)
+            mem_write();
+        else
+            menu_ui_note("MW: touch and hold");
+        break;
+    case UI_VM_MCLR:
+        if (held)
+            mem_clear();
+        else
+            menu_ui_note("M-CLR: touch and hold");
+        break;
+    case UI_VM_MVFO: mem_to_vfo(); break;
+    case UI_VM_GROUP: {
+        struct settings s;
+
+        settings_now(&s);
+        ui_popup_close();
+        menu_ui_memory_open(s.mem_group);
+        return;
+    }
+    default: return;
+    }
+    vm_state(&st);
+    ui_vm_popup_set(&st);
+}
+
+static void open_vm_popup(void)
+{
+    struct ui_vm_state st;
+
+    vm_state(&st);
+    ui_vm_popup_open(&st, vm_tapped);
+}
+
 static void rit_by(int clicks)
 {
     int v = rit_now() + clicks * 10;
@@ -363,8 +712,8 @@ static void tune_by(int cycles)
     uint32_t step = step_of(mode), hz = tuned();
     int64_t to;
 
-    if (!cycles || !radio.rx)
-        return;
+    if (!cycles || !radio.rx || (radio_tx.on && split_on()))
+        return;                         /* SPLIT: the radio is on the other VFO meanwhile */
     to = step_from(hz, cycles, mode, step == 10 && now - last < pdMS_TO_TICKS(40));
     last = now;
     if (to < 0)
@@ -794,9 +1143,10 @@ static void open_filter_popup(void)
 /* ------------------------------------------------------------ FUNC popup */
 
 /* the tiles: in the analog modes P.AMP, NB, NR, NOTCH, then COMP on the
- * second row (in CW BK-IN there instead); in the digital voice modes
- * P.AMP, CALL and HISTORY (NB, NR, NOTCH and COMP are not theirs) */
-enum { F_PREAMP, F_NB, F_NR, F_NOTCH, F_COMP, F_CALL, F_HISTORY, F_BKIN, F_COUNT };
+ * second row (in CW BK-IN there instead) and SPLIT; in the digital voice
+ * modes P.AMP, CALL, HISTORY and SPLIT (NB, NR, NOTCH and COMP are not
+ * theirs) */
+enum { F_PREAMP, F_NB, F_NR, F_NOTCH, F_COMP, F_CALL, F_HISTORY, F_BKIN, F_SPLIT, F_COUNT };
 static const char *const preamp_names[RADIO_PREAMPS] = { "P.AMP1", "P.AMP2", "OFF", "ATT" };
 static int func_state[F_COUNT];         /* what the popup shows */
 static int func_tiles[UI_FUNC_MAX], func_n;     /* the popup's tiles: F_* */
@@ -804,7 +1154,7 @@ static int func_tiles[UI_FUNC_MAX], func_n;     /* the popup's tiles: F_* */
 static void func_item(int i, struct ui_func_item *it)
 {
     static const char *const names[F_COUNT] = { "P.AMP", "NB", "NR", "NOTCH", "COMP", "CALL",
-                                                "HISTORY", "BK-IN" };
+                                                "HISTORY", "BK-IN", "SPLIT" };
     static char comp[8];
     static const int func[F_NOTCH + 1] = { RADIO_FUNC_PREAMP, RADIO_FUNC_NB, RADIO_FUNC_NR,
                                            RADIO_FUNC_NOTCH };
@@ -832,6 +1182,12 @@ static void func_item(int i, struct ui_func_item *it)
     if (i == F_BKIN) {                  /* CW, our DSP's keyer: semi break-in */
         it->enabled = radio.rx && dsp_from_sd;
         it->value = v ? "BK-IN" : "OFF";
+        it->on = v;
+        return;
+    }
+    if (i == F_SPLIT) {                 /* on a VFO only, as stock's */
+        it->enabled = radio.rx && !memo_on();
+        it->value = v ? "ON" : "OFF";
         it->on = v;
         return;
     }
@@ -886,6 +1242,9 @@ static void func_tapped(int tile)
         } else if (i == F_BKIN) {
             radio_key.bkin = func_state[i];     /* radio.c radio_key_poll */
             radio_ui_keyer_save();
+        } else if (i == F_SPLIT) {
+            split_toggle();
+            func_state[i] = split_on();
         }
     }
     func_item(i, &it);
@@ -903,6 +1262,7 @@ static void open_func_popup(void)
     func_state[F_COMP] = radio_comp_on;
     func_state[F_BKIN] = radio_key.bkin;
     func_state[F_CALL] = call_ui_show();
+    func_state[F_SPLIT] = split_on();
     func_n = 0;
     if (RADIO_MODE_DV(tuned_mode())) {
         func_tiles[func_n++] = F_PREAMP;
@@ -913,6 +1273,7 @@ static void open_func_popup(void)
             func_tiles[func_n++] = i == F_COMP && (tuned_mode() == RADIO_CW || tuned_mode() == RADIO_CWR)
                                    ? F_BKIN : i;
     }
+    func_tiles[func_n++] = F_SPLIT;
     for (int t = 0; t < func_n; t++)
         func_item(func_tiles[t], &items[t]);
     ui_func_popup_open(items, func_n, where_text(), func_tapped);
@@ -1312,21 +1673,21 @@ enum { B_STATUS, B_SMETER, B_FREQ, B_BAND_MODE, B_FILTER, B_OTHER_VFO, B_OTHER, 
        B_METER, B_TX_ROW, B_M_PO, B_M_SWR, B_M_ID, B_M_VD, B_M_ALC,
        B_VFO, B_TAG_PAMP, B_TAG_NB, B_TAG_NR, B_TAG_ATT, B_TAG_AGC, B_TAG_SPLIT,
        B_FREQ_TEXT, B_S_TEXT, B_SCOPE_NORMAL, B_SCOPE_EXPD, B_KEY_SCOPE_VIEW, B_BAND, B_MODE_NAME,
-       B_RDS_PS, B_RDS_RT, B_COUNT };
+       B_RDS_PS, B_RDS_RT, B_SPLIT_HZ, B_MEM_GROUP, B_MEM_CH, B_MEM_BLANK, B_MEM_NAME, B_COUNT };
 static const char *const binds[B_COUNT] = {
     "status", "smeter", "freq", "band_mode", "filter", "other_vfo", "other", "step", "rit",
     "key_mode", "key_filter", "key_agc", "key_nbnr", "key_span", "key_vfo", "key_scope",
     "meter", "tx_row", "m_po", "m_swr", "m_id", "m_vd", "m_alc",
     "vfo", "tag_pamp", "tag_nb", "tag_nr", "tag_att", "tag_agc", "tag_split",
     "freq_text", "s_text", "scope_normal", "scope_expd", "key_scope_view", "band", "mode_name",
-    "rds_ps", "rds_rt",
+    "rds_ps", "rds_rt", "split_hz", "mem_group", "mem_ch", "mem_blank", "mem_name",
 };
 
 /* what "tap" (and a soft key's "hold") may name */
 enum { A_MODE, A_FILTER, A_SPAN, A_AGC, A_FUNC, A_SCOPE_MODE, A_SCOPE_EXPD, A_SCOPE_VIEW,
-       A_SPAN_PANEL, A_COUNT };
+       A_SPAN_PANEL, A_VFO_MEMO, A_COUNT };
 static const char *const actions[A_COUNT] = { "mode", "filter", "span", "agc", "func", "scope_mode",
-                                              "scope_expd", "scope_view", "span_panel" };
+                                              "scope_expd", "scope_view", "span_panel", "vfo_memo" };
 
 /* the scope's span, kHz across: the one asked for, else the one sent */
 static int span_khz(void)
@@ -1569,11 +1930,60 @@ static void get(int bind, struct ui_value *v)
         case B_TAG_ATT:  v->text = hf && radio.preamp == RADIO_ATT ? "ATT" : ""; break;
         case B_TAG_AGC:  v->text = radio.rx && radio_func_ok(RADIO_FUNC_AGC, radio.mode)
                                    ? agc_tags[agc_now()] : ""; break;
-        default:         v->text = ""; break;   /* SPLIT: none yet */
+        default:         v->text = split_on() ? "SPLIT" : ""; break;
         }
         break;
     }
-    case B_VFO:      v->text = "VFO A"; break;
+    case B_VFO: {                       /* "VFO A", "VFO B", "MEMO" */
+        struct settings s;
+
+        settings_now(&s);
+        v->text = s.memo ? "MEMO" : s.vfo ? "VFO B" : "VFO A";
+        break;
+    }
+    case B_SPLIT_HZ: {                  /* SPLIT: the other VFO's frequency, small, as stock's */
+        struct settings s;              /* (transmitting: the receiver's, the large one is the TX's) */
+        uint32_t f;
+
+        settings_now(&s);
+        f = s.vfo_hz[radio_tx.on ? s.vfo : !s.vfo];
+        if (split_on() && f)
+            lv_snprintf(text, sizeof text, "%lu.%03lu.%02lu", (unsigned long)(f / 1000000),
+                        (unsigned long)(f / 1000 % 1000), (unsigned long)(f % 1000 / 10));
+        else
+            text[0] = 0;
+        v->text = text;
+        break;
+    }
+    case B_MEM_GROUP: case B_MEM_CH: {  /* the channel chosen: "00" small, "12" large */
+        struct settings s;
+
+        settings_now(&s);
+        lv_snprintf(text, sizeof text, "%02d", bind == B_MEM_GROUP ? s.mem_group : s.mem_ch);
+        v->text = text;
+        break;
+    }
+    case B_MEM_BLANK: case B_MEM_NAME: {
+        /* BLANK under the number when the channel chosen is; on a channel
+         * its name right of the meter (stock's places). Not while
+         * transmitting (the meters in figures are there), nor in the
+         * digital voice modes (the caller is). */
+        struct settings s;
+        struct memory_ch m;
+        int written;
+
+        settings_now(&s);
+        written = memory_get(s.mem_group, s.mem_ch, &m);
+        if (radio_tx.on)
+            v->text = "";
+        else if (bind == B_MEM_BLANK)
+            v->text = written ? "" : "BLANK";
+        else if (s.memo && written && !RADIO_MODE_DV(radio.mode) && !RADIO_MODE_FDV(radio.mode))
+            lv_snprintf(text, sizeof text, "%s", m.name), v->text = text;
+        else
+            v->text = "";
+        break;
+    }
     case B_BAND:     v->text = keys[radio_ui_band_key(tuned())].name; break;
     case B_RDS_PS: case B_RDS_RT:       /* WFM's RDS (modes/rds.c), unless SET > Function says OFF */
         v->text = rds_text(bind == B_RDS_PS, text, sizeof text);
@@ -1743,6 +2153,11 @@ static void act(int action)
         radio_ui_update();              /* the key and the scope now, not at the next tenth */
     } else if (action == A_SPAN_PANEL) {
         open_span_popup();
+    } else if (action == A_VFO_MEMO) {  /* the VFO / channel at the right: the VFO/MEMORY popup */
+        if (ui_vm_popup_is_open())
+            ui_popup_close();
+        else
+            open_vm_popup();
     } else if (action == A_AGC) {
         next_agc();
         radio_ui_update();
@@ -1968,17 +2383,30 @@ static int key_af_push(void)            /* RF GAIN / SQL on the knob */
 /* -- the microphone's */
 static int key_mic_up(void)             /* a step up, as a detent of the MAIN dial */
 {
-    tune_by(1);
+    if (memo_on())
+        memo_step(1);
+    else
+        tune_by(1);
     return 1;
 }
 
 static int key_mic_dn(void)
 {
-    tune_by(-1);
+    if (memo_on())
+        memo_step(-1);
+    else
+        tune_by(-1);
     return 1;
 }
 
-static int key_mic_vm(void) { return not_yet(KEY_MIC_VM); }     /* VFO / memory */
+static int key_mic_vm(void)             /* VFO / memory */
+{
+    if (memo_on())
+        vfo_go(-1);
+    else
+        memo_enter();
+    return 1;
+}
 static int key_mic_4(void) { return not_yet(KEY_MIC_4); }       /* the fourth level (HM-243: none) */
 
 static int (*const key_fn[KEY_COUNT])(void) = {
@@ -2010,7 +2438,10 @@ int radio_ui_input(const struct input_event *e)
     case INPUT_DIAL:
         if (e->id == DIAL_MAIN) {
             counts += e->value;
-            tune_by(counts / 4);
+            if (memo_on())
+                memo_step(counts / 4);  /* on a channel: the channels, as stock's M-CH */
+            else
+                tune_by(counts / 4);
             counts %= 4;
         } else if (e->id == DIAL_AF) {
             knob_turn(e->value);
@@ -2105,6 +2536,13 @@ void radio_ui_update(void)
      * enlarged view had a gap over the scope until EXPD was pressed twice
      * [HW]. Nothing happens while it is right (ui_scope_set_view). */
     scope_apply();
+    vfo_track();                        /* the VFO in use follows the radio; SPLIT's TX */
+    if (ui_vm_popup_is_open()) {        /* its keys and frequency as things change */
+        struct ui_vm_state st;
+
+        vm_state(&st);
+        ui_vm_popup_set(&st);
+    }
 
     if (!screen)
         return;
