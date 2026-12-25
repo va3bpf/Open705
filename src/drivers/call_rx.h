@@ -19,6 +19,7 @@
 #define CALL_M17    0x24
 #define CALL_NXDN48 0x25
 #define CALL_NXDN96 0x26
+#define CALL_FDV    0x27
 
 /* flags (callinfo.h's CI_F_*) */
 #define CALL_GROUP 1            /* to a talk group */

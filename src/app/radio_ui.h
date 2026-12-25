@@ -23,6 +23,13 @@ void radio_ui_remember(struct settings *s);
 /* the CW keyer's settings (radio_key, drivers/radio.h) into the saved
  * settings, all of them (keyer_saved) */
 void radio_ui_keyer_save(void);
+/* the menu's MEMORY list (menu_ui.c): channel @ch of @group touched. On a
+ * VFO it becomes the one chosen (MW writes there); on a channel the radio
+ * goes there. 0 if it could not (a blank channel, on a channel). */
+int radio_ui_mem_choose(int group, int ch);
+/* MEMORY MENU > Memory Write: the radio's frequency and mode into the
+ * channel, its name kept; -1 if the memory is full (memory.h) */
+int radio_ui_mem_write(int group, int ch);
 
 void radio_ui_create(void);             /* the main screen, built-in layout, not shown */
 /* "ui warn" (ui_cmd.c): the PA protection's bubble for five seconds with

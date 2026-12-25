@@ -29,6 +29,7 @@
 #include "bt.h"
 #include "charger.h"
 #include "call_rx.h"
+#include "settings.h"
 
 static void cmd(uint32_t w);            /* below, with the status words */
 static void status_words(void);
@@ -715,6 +716,9 @@ static const struct {
     [RADIO_NXDN48] = DV_MODE(0x25),
     [RADIO_NXDN96] = DV_MODE(0x26),
 #undef DV_MODE
+    /* FreeDV: USB's words (FIL2, 300..2700 Hz), our mode code 0x27 */
+    [RADIO_FDV]  = { 4, 0x01, { 0x02, 0x07, 0x0C }, 0x11000000,
+                     { 0x2082986C }, 0x22272713, 0, 0x4201C222 },
 };
 
 /* the digital voice modes: with our DSP program (from the card), whose
@@ -724,13 +728,40 @@ static int dv_ready(int mode)
     return dsp_from_sd;
 }
 
+const char *radio_fdv_name(int m)
+{
+    static const char *const names[RADIO_FDV_MODES] = { "700D", "700E", "1600" };
+
+    return m >= 0 && m < RADIO_FDV_MODES ? names[m] : "?";
+}
+
+int radio_fdv_mode(void)
+{
+    struct settings s;
+
+    settings_get(&s);
+    return s.fdv_mode < RADIO_FDV_MODES ? s.fdv_mode : RADIO_FDV_700D;
+}
+
+/* modes/fdv.c opens that modem when it next runs */
+void radio_set_fdv_mode(int m)
+{
+    struct settings s;
+
+    if (m < 0 || m >= RADIO_FDV_MODES)
+        return;
+    settings_get(&s);
+    s.fdv_mode = (uint8_t)m;
+    settings_set(&s);
+}
+
 int radio_mode_ok(int mode, uint32_t hz)
 {
     if (mode < 0 || mode >= RADIO_MODES || !radio_can_tune(hz))
         return 0;
     if (mode == RADIO_CWR)
         return 0;                       /* its mode code is not known yet */
-    if (RADIO_MODE_DV(mode))
+    if (RADIO_MODE_DV(mode) || RADIO_MODE_FDV(mode))
         return dv_ready(mode);
     /* every mode anywhere the radio tunes (WFM too, which stock keeps to the
      * broadcast band): the dial keeps the mode across the bands */
@@ -785,6 +816,8 @@ static const struct filter_range ranges[RADIO_MODES] = {
     [RADIO_DV] = DV_RANGE, [RADIO_DMR] = DV_RANGE, [RADIO_YSF] = DV_RANGE, [RADIO_P25] = DV_RANGE,
     [RADIO_M17] = DV_RANGE, [RADIO_NXDN48] = DV_RANGE, [RADIO_NXDN96] = DV_RANGE,
 #undef DV_RANGE
+    /* FreeDV: 300..2700 Hz always (its FIL picks the FreeDV mode instead) */
+    [RADIO_FDV]  = { 2400, 2400, 0, 0, 0, 1500, 0x80, 0, { 2400 } },
 };
 
 /* as chosen; hz 0: not chosen yet, the default (stock's FIL2; FM FIL1) */
@@ -982,7 +1015,7 @@ int radio_func_ok(int func, int mode)
         return 0;                       /* none of the rest: the DSP's receiver does it all */
     switch (func) {
     case RADIO_FUNC_NB:     return mode != RADIO_FM && mode != RADIO_WFM;
-    case RADIO_FUNC_NR:     return mode != RADIO_WFM;
+    case RADIO_FUNC_NR:     return mode != RADIO_WFM && !RADIO_MODE_FDV(mode);  /* NR would smear the modem */
     case RADIO_FUNC_NOTCH:  return mode == RADIO_LSB || mode == RADIO_USB || mode == RADIO_AM ||
                                    mode == RADIO_FM;
     case RADIO_FUNC_AGC:    return mode != RADIO_FM && mode != RADIO_WFM;
@@ -1061,6 +1094,8 @@ static void mode_words(int mode, int band)
         cmd(modes[mode].w42);
     if (RADIO_MODE_DV(mode))
         cmd(0x73020602);                /* the rates of the modes on the ARM (src/modes/modes.h LINK_WORD) */
+    if (RADIO_MODE_FDV(mode))
+        cmd(0x73060606);                /* FreeDV's: all 8 kHz (modes.h LINK_FDV_WORD) */
 }
 
 static volatile uint32_t sub_hz, sub_sent = 0xFFFFFFFF;
@@ -2237,6 +2272,13 @@ static void tx_bias_of(int band, uint8_t *f, uint8_t *d)
         *d = (uint8_t)radio_tx_didv;
 }
 volatile int radio_want_tx = -1;        /* seconds to transmit, 0 stop; -1 nothing asked */
+volatile uint32_t radio_split_hz;
+volatile int radio_split_mode = -1;
+volatile int radio_tx_away;
+/* a transmission elsewhere (SPLIT, or the station with RIT on): where the
+ * receiver goes back to after it; back_mode -1: nowhere, it stayed */
+static uint32_t back_hz;
+static int back_mode = -1, back_rit;
 volatile int radio_tx_hold, radio_tx_end;       /* radio.h: a digital mode's terminator */
 #define TX_TAIL_MAX_MS 800              /* its time at most (P25: up to two LDUs, 360 ms, and a TDU) */
 volatile int radio_want_dsp_flash;      /* 1: boot the SHARC from its flash (stock's program) */
@@ -2588,7 +2630,10 @@ static int tx_poll(void)
     }
     if (want >= 0) {
         radio_want_tx = -1;
-        const char *missing = want > 0 && radio_tx_check ? radio_tx_check(radio.mode) : 0;
+        /* where it goes out: the other VFO with SPLIT, else the station */
+        uint32_t tx_hz = radio_split_hz ? radio_split_hz : radio.hz;
+        int tx_mode = radio_split_hz && radio_split_mode >= 0 ? radio_split_mode : radio.mode;
+        const char *missing = want > 0 && radio_tx_check ? radio_tx_check(tx_mode) : 0;
 
         /* the battery nearly empty and no DC: the PA's supply is the
          * battery (USB only charges it), and gives no power [HW,
@@ -2598,12 +2643,12 @@ static int tx_poll(void)
             radio_tx_refused_band = 1;
             radio_tx_refusals++;
             LOGW("TX refused: the battery at %d mV, no DC", charger.vbat_mv);
-        } else if (want > 0 && !radio_tx.on && !tx_path_at(radio.hz)) {
+        } else if (want > 0 && !radio_tx.on && (!tx_path_at(tx_hz) || !radio_mode_ok(tx_mode, tx_hz))) {
             radio_tx_refused = "200-400 MHz: receive only";
             radio_tx_refused_band = 1;
             radio_tx_refusals++;
-            LOGW("TX refused: no transmit path at %lu.%06lu MHz", (unsigned long)(radio.hz / 1000000),
-                 (unsigned long)(radio.hz % 1000000));
+            LOGW("TX refused: no transmit path at %lu.%06lu MHz", (unsigned long)(tx_hz / 1000000),
+                 (unsigned long)(tx_hz % 1000000));
         } else if (missing && !radio_tx.on) {  /* who we are not set: no transmission */
             radio_tx_refused = missing;
             radio_tx_refused_band = 0;
@@ -2612,6 +2657,14 @@ static int tx_poll(void)
         } else if (want > 0 && !radio_tx.on && radio.rx) {
             if (want > 30 && !by_ptt)
                 want = 30;
+            if (tx_hz != radio.hz || tx_mode != radio.mode || radio.rit_on) {
+                back_hz = radio.hz;     /* the receiver's, for after */
+                back_mode = radio.mode;
+                back_rit = radio.rit_on;
+                radio_tx_away = 1;      /* before radio.hz changes (the gui task may run any time) */
+                radio.rit_on = 0;
+                radio_set(tx_hz, tx_mode);
+            }
             for (int i = 0; i < 3; i++)
                 radio_tx.max[i] = 0;
             radio_tx.alcl_max = 0, radio_tx.alcl_min = 0x3FFF;
@@ -2670,6 +2723,12 @@ static int tx_poll(void)
     radio_tx_end = 0;
     memcpy(radio_tx.sub_tx, sublink_regs() + 0x20, sizeof radio_tx.sub_tx);
     tx_off();
+    if (back_mode >= 0) {               /* SPLIT, RIT: the receiver back where it was */
+        radio.rit_on = back_rit;
+        radio_set(back_hz, back_mode);
+        back_mode = -1;
+        radio_tx_away = 0;
+    }
     radio_tx.on = 0;
     radio_tx_fold = RADIO_FOLD_NONE;
     radio_tx_swr = -1;

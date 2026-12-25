@@ -20,6 +20,9 @@
 
 void menu_ui_open(void);                /* the MENU key */
 void menu_ui_quick(void);               /* the QUICK key */
+/* MENU > MEMORY's groups, @group lit (the VFO/MEMORY popup's GROUP; its
+ * return then closes them) */
+void menu_ui_memory_open(int group);
 int menu_ui_is_open(void);
 /* the keys and dials while a page is open: 1 if taken */
 int menu_ui_input(const struct input_event *e);

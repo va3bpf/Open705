@@ -79,6 +79,19 @@ struct settings {
     uint8_t key_bkin;                   /* 1: BK-IN (semi break-in) */
     uint8_t key_delay;                  /* BK-IN's delay, dots x 10: 20..130 */
     uint8_t batt_bars;                  /* the status bar's battery: 1 four bars, 0 the percentage */
+    /* FreeDV's mode (modes/fdv.h FDV_*), as FIL left it. Files before it
+     * may hold the struct's old padding here: radio.c takes only FDV_*
+     * values, else 700D */
+    uint8_t fdv_mode;
+    /* the VFOs and the memory channels (app/radio_ui.c, app/memory.h), from
+     * byte 224; files before them: 0, VFO A as it was, no channel */
+    uint8_t vfo;                        /* the VFO in use: 0 A, 1 B */
+    uint8_t memo;                       /* 1: on a memory channel (MEMO), not a VFO */
+    uint8_t split;                      /* 1: SPLIT, transmitting on the other VFO */
+    uint8_t mem_group, mem_ch;          /* the memory channel chosen, 0..99 each */
+    uint8_t vfo_mode[2];                /* each VFO's mode, RADIO_* + 1; 0 none yet */
+    uint8_t old_padding5[1];            /* (kept 0) */
+    uint32_t vfo_hz[2];                 /* each VFO's frequency; 0 none yet */
 };
 
 /* the remote task, once the card is open: the newer good file, or the

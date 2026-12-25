@@ -45,9 +45,9 @@ void ui_screen_style(lv_obj_t *scr)
     lv_obj_set_style_bg_grad_dir(scr, LV_GRAD_DIR_VER, 0);
 }
 
-/* the tiles' light line along the top: a 1 px border, top side only, just
- * inside the edge, so its ends bend down with the corners; its colour in
- * the event's user data */
+/* the tiles' light line along the top: a 1 px border, top side only, over
+ * the outline's top (as stock's: one light line, then the fill), its ends
+ * bending down with the corners; its colour in the event's user data */
 static void draw_tile_light(lv_event_t *e)
 {
     lv_obj_t *o = lv_event_get_target(e);
@@ -55,10 +55,9 @@ static void draw_tile_light(lv_event_t *e)
     lv_area_t a;
 
     lv_obj_get_coords(o, &a);
-    lv_area_increase(&a, -1, -1);
     lv_draw_rect_dsc_init(&d);
     d.bg_opa = LV_OPA_TRANSP;
-    d.radius = lv_obj_get_style_radius(o, 0) - 1;
+    d.radius = lv_obj_get_style_radius(o, 0);
     d.border_width = 1;
     d.border_side = LV_BORDER_SIDE_TOP;
     d.border_color = ui_c((uint32_t)(uintptr_t)lv_event_get_user_data(e));
@@ -68,10 +67,16 @@ static void draw_tile_light(lv_event_t *e)
 void ui_tile_style(lv_obj_t *o, enum ui_tile_look look)
 {
     static const struct { uint32_t top, bottom, light, edge, pressed; } looks[] = {
-        [UI_TILE_NORMAL] = { 0x4A566C, 0x161C26, 0x7C8AA2, 0x020408, 0x5C6A84 },
+        /* stock's popup tiles, measured: a neutral grey, a light
+         * outline (its top lighter still), no dark edge */
+        [UI_TILE_NORMAL] = { 0x636563, 0x393839, 0x838583, 0x6A6A6A, 0x7A7C7A },
         [UI_TILE_CYAN]   = { 0x4CA8F0, 0x144C9C, 0xA8D8FF, 0x04183C, 0x70BCF8 },
         [UI_TILE_AMBER]  = { 0xC88A28, 0x5C3C08, 0xFFD890, 0x2C1C04, 0xDCA040 },
-        [UI_TILE_OFF]    = { 0x262E3A, 0x12161E, 0x343C4A, 0x020408, 0x262E3A },
+        [UI_TILE_OFF]    = { 0x2E2F2E, 0x1C1C1C, 0x404140, 0x363636, 0x2E2F2E },
+        /* measured on the stock screen: the fill top to bottom, the
+         * outline's top and the rest of it */
+        [UI_TILE_KEY]    = { 0x292C29, 0x101010, 0x4A484A, 0x393C39, 0x3C403C },
+        [UI_TILE_KEY_ON] = { 0x31557B, 0x102C4A, 0x6A819C, 0x5A718B, 0x45698F },
     };
 
     ui_panel_style(o, UI_TILE_RADIUS, looks[look].bottom, looks[look].top, looks[look].edge);

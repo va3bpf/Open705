@@ -74,8 +74,12 @@ Colours: `"#RRGGBB"`, a name from `"colors"`, or one of the theme's:
 | bind | for | shows |
 |---|---|---|
 | `status` | status_bar | voltage, the icons, clock |
-| `vfo` | label | "VFO A" |
-| `tag_pamp`, `tag_nb`, `tag_nr`, `tag_att`, `tag_agc`, `tag_split` | label | the function's tag ("P.AMP1", "AGC-M") while it is on; empty when off |
+| `vfo` | label | "VFO A", "VFO B", or "MEMO" on a memory channel |
+| `split_hz` | label | with SPLIT on, the other VFO's frequency, where a transmission goes ("14.100.00"; while transmitting the receiver's); empty when off |
+| `mem_group`, `mem_ch` | label | the memory channel chosen: its group, its number ("00", "12") |
+| `mem_blank` | label | "BLANK" when the channel chosen is; empty while transmitting |
+| `mem_name` | label | on a memory channel, its name; empty on a VFO, while transmitting and in the digital voice modes |
+| `tag_pamp`, `tag_nb`, `tag_nr`, `tag_att`, `tag_agc`, `tag_split` | label | the function's tag ("P.AMP1", "AGC-M", "SPLIT") while it is on; empty when off |
 | `band`, `mode_name` | label | the band key's name; the mode |
 | `freq_text`, `s_text` | label | the frequency on one line, "438.500.00"; the signal, "S9+20" |
 | `scope_normal`, `scope_expd` | panel | on while the scope is at its normal size (or hidden), or enlarged |
@@ -97,11 +101,12 @@ Colours: `"#RRGGBB"`, a name from `"colors"`, or one of the theme's:
 | `mode` | opens the mode popup |
 | `filter` | opens the filter popup, the filters of the mode the radio is in; nothing in a mode without them (WFM) |
 | `agc` | the next AGC: FAST, MID, SLOW, then round again (each mode keeps its own) |
-| `func` | opens the FUNC popup: P.AMP/ATT, NB, NR, NOTCH; in the digital voice modes P.AMP, CALL, HISTORY |
+| `func` | opens the FUNC popup: P.AMP/ATT, NB, NR, NOTCH, COMP (BK-IN in CW), SPLIT; in the digital voice modes P.AMP, CALL, HISTORY, SPLIT |
 | `scope_mode` | the scope's window: CENTER (on the station) or FIX (moved a span at a time) |
 | `span` | the scope's next span, as the stock SPAN key: ±2.5k, ±5k, ±10k, ±25k, ±50k, ±100k, ±250k, ±500k, then round again |
 | `scope_expd` | the scope enlarged or back to normal (stock's EXPD), kept in the settings |
 | `scope_view` | the scope's pictures: both, the spectrum alone, the waterfall alone, then round again; kept in the settings |
+| `vfo_memo` | opens the VFO/MEMORY popup (VFO, MEMO, A/B, MW, M-CLR, M→VFO, GROUP; ui/vm_popup.h); again: closes it |
 | `span_panel` | the SPAN popup: any width (presets, MULTI, FULL), CENTER/FIX, FIX edges by keypad (ui/span_popup.h) |
 
 The popups (mode, band, FUNC, MULTI) are still laid out in C.

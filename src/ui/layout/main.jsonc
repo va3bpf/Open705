@@ -6,6 +6,9 @@
 //     0  status bar: supply, GPS Wi-Fi BT, USB SD, clock
 //    25  mode and filter keys, the functions that are on (P.AMP1 NB ...)
 //    41  frequency (60 px digits), VFO and tuning step on the right
+//        (during a digital voice call "RX: the caller" right of the
+//        meter; enlarged, as stock: the frequency where the tags were,
+//        and the caller where it was; call_ui.c moves them)
 //   108  bar meter: S (Po while transmitting) over a scale a touch changes;
 //        while transmitting, the meters in figures beside it
 //   144  scope: spectrum, waterfall (enlarged, EXPD: from 88, over the
@@ -35,31 +38,43 @@
 
         // the mode (a touch: the mode popup) and the filter (the filter
         // popup), as large as stock's keys: they are touched often
-        { "type": "chip", "font": "bold_18", "x": 3, "y": 24, "w": 80, "h": 28,
-          "look": "key_on", "bind": "key_mode", "tap": "mode" },
-        { "type": "chip", "font": "semi_14", "x": 88, "y": 24, "w": 80, "h": 28,
+        // (24..53, as stock's)
+        { "type": "chip", "font": "bold_18", "x": 3, "y": 24, "w": 80, "h": 30,
+          "look": "key_on", "id": "mode_chip", "bind": "key_mode", "tap": "mode" },
+        { "type": "chip", "font": "semi_14", "x": 88, "y": 24, "w": 80, "h": 30,
           "look": "key", "id": "filter_chip", "bind": "filter", "tap": "filter" },
 
         // the functions that are on, each in its own place, as stock
-        { "type": "label", "style": "tag", "x": 192, "y": 29, "bind": "tag_pamp" },
-        { "type": "label", "style": "tag", "x": 248, "y": 29, "bind": "tag_nb" },
-        { "type": "label", "style": "tag", "x": 276, "y": 29, "bind": "tag_nr" },
-        { "type": "label", "style": "tag", "x": 304, "y": 29, "bind": "tag_att" },
-        { "type": "label", "style": "tag", "x": 338, "y": 29, "bind": "tag_agc" },
-        { "type": "label", "style": "tag", "x": 386, "y": 29, "bind": "tag_split" },
+        // (text 28..38 as stock's; one panel: the scope enlarged, a DV
+        // call hides them together)
+        { "type": "panel", "id": "tags", "x": 0, "y": 23, "w": 480, "h": 18, "bg": "none",
+          "children": [
+            { "type": "label", "style": "tag", "x": 192, "y": 0, "bind": "tag_pamp" },
+            { "type": "label", "style": "tag", "x": 248, "y": 0, "bind": "tag_nb" },
+            { "type": "label", "style": "tag", "x": 276, "y": 0, "bind": "tag_nr" },
+            { "type": "label", "style": "tag", "x": 304, "y": 0, "bind": "tag_att" },
+            { "type": "label", "style": "tag", "x": 338, "y": 0, "bind": "tag_agc" },
+            // SPLIT in amber: it changes where a transmission goes
+            { "type": "label", "style": "tag", "color": "amber", "x": 386, "y": 0, "bind": "tag_split" },
+          ] },
         // WFM's RDS where the tags above are (none of them in WFM): the
         // station's name in a fixed width (8 characters: a name that
         // scrolls does not move the text), then its text; the program
         // ends the text before RIT when that shows (radio_ui.c)
-        { "type": "label", "id": "rds_ps", "font": "bold_16", "color": "fg", "x": 92, "y": 26, "w": 84,
+        { "type": "label", "id": "rds_ps", "font": "bold_16", "color": "fg", "x": 92, "y": 20, "w": 84,
           "bind": "rds_ps" },
-        { "type": "label", "id": "rds_rt", "font": "semi_14", "color": "dim", "x": 182, "y": 28, "w": 292,
+        { "type": "label", "id": "rds_rt", "font": "semi_14", "color": "dim", "x": 182, "y": 22, "w": 292,
           "bind": "rds_rt" },
         { "type": "label", "font": "semi_14", "color": "amber", "align": "top_right",
-          "x": -6, "y": 29, "bind": "rit" },
+          "x": -6, "y": 23, "bind": "rit" },
 
-        // the VFO and the tuning step, at the right: in one place whether
-        // the scope is enlarged or not
+        // SPLIT: the other VFO's frequency (where a transmission goes)
+        // over the VFO, small, as stock's
+        { "type": "label", "font": "semi_14", "color": "fg", "align": "top_right",
+          "x": -6, "y": 38, "bind": "split_hz" },
+
+        // the VFO ("VFO A", "VFO B", "MEMO") and the tuning step, at the
+        // right: in one place whether the scope is enlarged or not
         { "type": "label", "font": "bold_16", "color": "fg", "align": "top_right",
           "x": -6, "y": 54, "bind": "vfo" },
         { "type": "label", "style": "side", "align": "top_right", "x": -6, "y": 70, "bind": "step" },
@@ -67,21 +82,36 @@
         // the scope at its normal size: the frequency and the meter
         { "type": "panel", "x": 0, "y": 41, "w": 480, "h": 103, "bg": "none", "bind": "scope_normal",
           "children": [
-            { "type": "label", "style": "side", "x": 6, "y": 22, "bind": "band" },
+            { "type": "label", "style": "side", "id": "band", "x": 6, "y": 22, "bind": "band" },
             // 60 px digits, as on the stock screen; a small triangle over
             // them shows the tuning step (the widget keeps 8 px for it
             // over the digits: y 11 puts their top at 19)
             { "type": "freq", "id": "freq", "align": "top_right", "x": -100, "y": 11, "bind": "freq" },
 
+            // the memory channel chosen under the VFO, as stock's: the group
+            // small, the channel large; BLANK under them when it is
+            { "type": "label", "font": "bold_18", "color": "fg", "align": "top_right",
+              "x": -6, "y": 44, "bind": "mem_ch" },
+            { "type": "label", "font": "semi_14", "color": "dim", "align": "top_right",
+              "x": -36, "y": 48, "bind": "mem_group" },
+            { "type": "label", "font": "semi_12", "color": "dim", "align": "top_right",
+              "x": -6, "y": 64, "bind": "mem_blank" },
+
             // the meter's scale from the frequency's left end to between its 10 and
             // 1 kHz digits (its tag before it)
             { "type": "meter", "x": 38, "y": 67, "w": 249, "bind": "meter" },
+            // on a memory channel: its name right of the meter (stock's place)
+            { "type": "label", "font": "semi_14", "color": "dim", "x": 296, "y": 74, "w": 120,
+              "bind": "mem_name" },
 
             // while transmitting: the meters in figures, beside the meter;
             // the figures right-aligned in two columns (their units in line,
             // "100%" inside the screen), in the meter's size
             // (each column as wide as its widest: "Po" 6 px "0.20 W", "ALC" 6 px "100%")
-            { "type": "panel", "x": 342, "y": 66, "w": 132, "h": 37, "bg": "none", "bind": "tx_row",
+            // while receiving, the same place: who is calling, in a digital
+            // voice mode, one row, its foot on the bar's lower line (call_ui.c)
+            { "type": "panel", "id": "call_row", "x": 296, "y": 72, "w": 178, "h": 22, "bg": "none" },
+            { "type": "panel", "id": "tx_row", "x": 342, "y": 66, "w": 132, "h": 37, "bg": "none", "bind": "tx_row",
               "children": [
                 { "type": "label", "style": "mkey",  "x": 0,   "y": 1,  "text": "Po" },
                 { "type": "label", "style": "mvalue", "align": "top_right", "x": -74, "y": 0,  "bind": "m_po" },
@@ -95,15 +125,24 @@
           ] },
 
         // the scope enlarged: the signal and the frequency on one line
-        { "type": "panel", "x": 0, "y": 52, "w": 480, "h": 34, "bg": "none", "bind": "scope_expd",
+        // (the panel from the tags' row: a DV call moves the frequency
+        // up there, inside it)
+        { "type": "panel", "x": 0, "y": 22, "w": 480, "h": 64, "bg": "none", "bind": "scope_expd",
           "children": [
             // the small meter, as stock's: "S/SWR" before a bar, S over it
             // (the lower scale while transmitting; a touch switches it)
-            { "type": "meter", "x": 4, "y": 11, "w": 144, "compact": 1, "bind": "meter" },
+            { "type": "meter", "x": 4, "y": 41, "w": 144, "compact": 1, "bind": "meter" },
             // its right end where the large digits' is
             { "type": "label", "id": "freq_line", "font": "freq_36", "color": "fg", "align": "top_right",
-              "x": -100, "y": 8, "bind": "freq_text" },
+              "x": -100, "y": 38, "bind": "freq_text" },
+            // a DV call: the caller where the frequency was, right of the
+            // meter, to the tuning step (call_ui.c moves the frequency up)
+            { "type": "panel", "id": "call_row_x", "x": 156, "y": 39, "w": 258, "h": 22, "bg": "none" },
           ] },
+
+        // a touch on the VFO and the channel: the VFO/MEMORY popup (over
+        // them, so last of the things there)
+        { "type": "panel", "x": 396, "y": 50, "w": 84, "h": 56, "bg": "none", "tap": "vfo_memo" },
 
         // (its frame's foot 2 px over the soft keys)
         { "type": "scope", "id": "scope", "y": 144, "h": 95, "expd_y": 88 },

@@ -576,3 +576,4 @@ void ui_scope_clear(lv_obj_t *o, const char *note)
     lv_obj_remove_flag(s->note, LV_OBJ_FLAG_HIDDEN);
     place_spots(s);
 }
+

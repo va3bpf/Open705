@@ -43,6 +43,7 @@
 #include "call_rx.h"
 #include "ids.h"
 #include "call_log.h"
+#include "memory.h"
 #include "call_ui.h"
 #include "dsp_files.h"
 #include "settings.h"
@@ -261,6 +262,7 @@ void app_switch_off(void)
     watchdog_stop();                    /* the remote task stops too; POWER may stay held */
     if (!remote_busy()) {               /* not with the card mid-write */
         settings_save();
+        memory_flush();                 /* a channel changed in the last seconds */
         wifi_file_poll();               /* a Wi-Fi change not yet on the card */
     }
     for (int i = 0; i < LCD_W * LCD_H; i++)
@@ -401,9 +403,13 @@ static void dsp_task(void *arg)
             play_poll();                /* experiment: DCR_PLAY (play_tx.c) */
             call_rx_poll(xTaskGetTickCount() * portTICK_PERIOD_MS);
             /* what the dials did, into the settings: saved a few seconds
-             * after the last change (settings_poll) */
+             * after the last change (settings_poll). Not while
+             * transmitting: with SPLIT the radio is on the other VFO then.
+             * The GUI task, above us, changes the settings too (the VFOs):
+             * it does not run between the read and the write. */
+            vTaskSuspendAll();
             settings_get(&s);
-            if (radio.hz && (s.hz != radio.hz || s.mode != radio.mode + 1 || s.af != radio.volume ||
+            if (radio.hz && !radio_tx.on && (s.hz != radio.hz || s.mode != radio.mode + 1 || s.af != radio.volume ||
                              s.bt_af != radio.bt_volume || s.rf != radio.rf_gain || s.sql != radio.sql ||
                              s.scope_khz != radio.scope_khz || s.scope_fix != radio.scope_fix ||
                              !s.rx_saved)) {
@@ -417,6 +423,7 @@ static void dsp_task(void *arg)
                 s.rx_saved = 1;
                 settings_set(&s);
             }
+            xTaskResumeAll();
         }
     }
     for (;;)                            /* vTaskDelete is not built in */
@@ -431,14 +438,17 @@ static void card_ready(void)
     dsp_files_load();                   /* first: the dsp task waits for it */
     ui_cmd_started();
     call_log_load();
+    memory_load();
     wifi_file_load();
 }
 
-/* the remote task's turn, as the card's owner: ID lookups, the RX HISTORY */
+/* the remote task's turn, as the card's owner: ID lookups, the RX
+ * HISTORY, the memory channels */
 static void card_poll(void)
 {
     ids_poll();
     call_log_poll();
+    memory_poll();
     wifi_file_poll();
 }
 

@@ -13,6 +13,8 @@ it came from when it is not; the table lists the parts with another origin.
 | `tools/fonts/Saira-VF.ttf` | Saira, The Saira Project Authors (github.com/Omnibus-Type/Saira), as OpenDMR uses it; licence in `tools/fonts/OFL-Saira.txt` | SIL Open Font License 1.1 |
 | `tools/fonts/AtkinsonHyperlegible-Regular.ttf` | Atkinson Hyperlegible, Braille Institute of America, as OpenDMR uses it; licence in `tools/fonts/OFL-AtkinsonHyperlegible.txt` | SIL Open Font License 1.1 |
 | LVGL, FreeRTOS kernel (fetched into `src/third_party/`, not in the repository) | [lvgl/lvgl](https://github.com/lvgl/lvgl) v9.2.2, [FreeRTOS/FreeRTOS-Kernel](https://github.com/FreeRTOS/FreeRTOS-Kernel) V11.1.0 | MIT |
+| codec2 (fetched into `src/third_party/codec2/`, not in the repository; linked into `APP.BIN` for FreeDV) | [drowe67/codec2](https://github.com/drowe67/codec2) tag 1.3.0, unmodified; `src/modes/fdv_port.c` and `fdv_neon.c` supply the allocator and NEON dot products it asks for | LGPL-2.1 |
+| newlib `libm` (from the toolchain, linked for codec2) | the Arm GNU toolchain's newlib | BSD-style, as in newlib |
 | TI SimpleLink Wi-Fi host driver (fetched into `src/third_party/simplelink/`, not in the repository) | `ti/drivers/net/wifi` from [zephyrproject-rtos/hal_ti](https://github.com/zephyrproject-rtos/hal_ti) @ `ea2fbe6`, version 3.0.1.61; its porting header is this project's (`src/wifi/port/`) | BSD-3-Clause |
 
 ## No Icom code

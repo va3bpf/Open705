@@ -18,6 +18,9 @@
 #define LINK_TX_PER     (LINK_RATE / LINK_AUDIO_RATE)   /* frequency samples an audio sample */
 #define LINK_WORD       0x73020602u     /* the SHARC's rates: 48000 / 2, / 6, / 2 */
 #define LINK_STEP       (48000 / LINK_RATE)             /* play_tx_put()'s step */
+/* FreeDV (fdv.h) is an audio modem on SSB: 8 kHz all three ways (its
+ * dv_mode's tx_per 1, tx_step 6) */
+#define LINK_FDV_WORD   0x73060606u
 /* the discriminator: 5 units a Hz (OpenDMR's scale, dvfront.c's);
  * the transmitter's frequency: int16 full scale LINK_DEV_FULL Hz */
 #define LINK_DISC_PER_HZ 5
@@ -36,12 +39,17 @@ struct dv_mode {
      * from now on not used, what is encoded sent, the frame (or the
      * superframe, P25's LDU pair) finished with silence, the terminator */
     void (*tx_stop)(void);
+    /* the transmitter's samples a sample of the audio, and play_tx_put()'s
+     * step; 0: LINK_TX_PER, LINK_STEP (the FM modes) */
+    int tx_per, tx_step;
 };
 
 /* A voice frame received, to the vocoder (codec as drivers/call_rx.h's
  * CI_FRAME: 1 AMBE+2, 2 D-STAR's AMBE, 3 IMBE, 4 Codec 2: 8 bytes, then
  * 1 to play it, 0 silence) */
 extern void (*dv_voice)(int codec, const uint8_t *b, int n);
+/* Speech decoded by the mode itself (FreeDV), 8 kHz, to the speaker */
+extern void (*dv_pcm)(const int16_t *pcm, int n);
 
 extern const struct dv_mode dv_m17;     /* m17.c */
 extern const struct dv_mode dv_dmr;     /* dmr.c */
@@ -50,5 +58,6 @@ extern const struct dv_mode dv_ysf;     /* ysf.c */
 extern const struct dv_mode dv_nxdn48;  /* nxdn.c */
 extern const struct dv_mode dv_nxdn96;
 extern const struct dv_mode dv_dstar;   /* dstar.c */
+extern const struct dv_mode dv_fdv;     /* fdv.c */
 
 #endif

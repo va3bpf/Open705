@@ -22,7 +22,7 @@
 #define configUSE_MALLOC_FAILED_HOOK            1
 #define configSUPPORT_DYNAMIC_ALLOCATION        1
 #define configSUPPORT_STATIC_ALLOCATION         0
-#define configTOTAL_HEAP_SIZE                   (512 * 1024)
+#define configTOTAL_HEAP_SIZE                   (1024 * 1024)   /* 512 KB + codec2 (FreeDV, modes/fdv_port.c) */
 #define configUSE_TIMERS                        1
 #define configTIMER_TASK_PRIORITY               (configMAX_PRIORITIES - 1)
 #define configTIMER_QUEUE_LENGTH                8

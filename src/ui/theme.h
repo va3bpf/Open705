@@ -52,16 +52,19 @@ void ui_panel_style(lv_obj_t *o, int radius, uint32_t fill, uint32_t top, uint32
 void ui_screen_style(lv_obj_t *scr);
 
 /* Tiles: the buttons of the popups (modes, filters, MULTI items), the
- * soft keys and the mode and filter chips. Raised, as the stock keys: lit
- * from above (a gradient, a light line along the top that follows the
- * rounded corners), a dark edge. Text on any of them is white (UI_FG). */
+ * soft keys and the mode and filter chips. As the stock tiles: a fill
+ * lighter at the top, a 1 px outline lighter than the fill (its top
+ * lighter still, drawn as a line along the top that follows the rounded
+ * corners), 3 px corners. Text on any of them is white (UI_FG). */
 enum ui_tile_look {
     UI_TILE_NORMAL,                     /* grey */
     UI_TILE_CYAN,                       /* the current choice: blue */
     UI_TILE_AMBER,                      /* being adjusted */
     UI_TILE_OFF,                        /* not available: flatter, darker */
+    UI_TILE_KEY,                        /* the main screen's keys, as stock's: dark grey (FIL) */
+    UI_TILE_KEY_ON,                     /* ... dark blue (the mode) */
 };
-#define UI_TILE_RADIUS 7
+#define UI_TILE_RADIUS 3                /* stock's corners */
 void ui_tile_style(lv_obj_t *o, enum ui_tile_look look);
 
 #endif

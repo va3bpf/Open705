@@ -31,6 +31,7 @@ switch-on, the radio starts the stock firmware as usual.
 | Wider filters | SSB up to 5.0 kHz for eSSB (stock: 3.6 kHz); the popup draws the filter's real response |
 | 200–400 MHz receive | A range stock does not open; receive only |
 | More digital voice | DMR, YSF, P25, NXDN (4800/9600) and M17, receive and transmit; stock has D-STAR only |
+| FreeDV | HF digital voice 700D, 700E and 1600, receive and transmit, with sync, SNR and the other station's call |
 | Built-in web page | The screen, stereo audio, touch, keys and dials in a browser; nothing to install |
 | Power | The status bar shows the charge, charging, and DC or USB power; SET > Battery the voltages, currents and the USB port's kind |
 | Automatic reference calibration | The reference oscillator calibrated against WWV or CHU |
@@ -47,12 +48,13 @@ Menu items and keys not yet implemented show "not yet".
 |---|---|---|
 | Receive | SSB, CW, RTTY, AM, FM, WFM; AGC, NB, NR, notch, preamp, attenuator; filters kept for each mode (width, twin PBT, SHARP/SOFT); this radio's receive calibration read from its EEPROM | |
 | Transmit | HF to 50 MHz, 144 MHz and 430 MHz, every band checked into a dummy load; FM and the digital modes; ALC for SSB and AM, COMP for SSB; CW key and keyer (Iambic A/B, BUG, STRAIGHT), side tone, BK-IN semi break-in | Microphone gain calibration, TBW (fixed at 300–2700 Hz); CW full break-in and keyer memories; RTTY FSK |
-| Digital voice | D-STAR, DMR, YSF, P25, NXDN and M17, receive and transmit, with the vocoders on the ARM; call sign and per-mode IDs at SET > My Station; RX history | |
+| Digital voice | D-STAR, DMR, YSF, P25, NXDN and M17, receive and transmit, with the vocoders on the ARM; FreeDV 700D/700E/1600 receive and transmit (codec2; FIL picks the sub-mode); call sign and per-mode IDs at SET > My Station; RX history | |
 | Display and controls | The stock main-screen layout and touch control; main dial, keys and knobs; the bar meter (Po, SWR, ALC, COMP, VD, ID); spectrum and waterfall | The UI font in Regular weight only |
+| Memory and VFO | VFO A/B (A/B, A=B); SPLIT, across bands and modes; 100 groups of 100 memory channels (MW, M-CLR, M>VFO, channel names), kept in MEMORY.CSV on the card and editable on a PC; RIT moves only the receiver | CALL channels; SELECT and scanning; XIT |
 | Audio | Speaker, stereo headphones (a headphones icon on the status bar), Bluetooth headset | USB audio |
 | Connectivity | Wi-Fi web page and command line (TCP 7050), receive-only TCI (TCP 40001, off by default); Bluetooth headset audio and PTT; GPS sky plot, grid locator and time | Transmitting from the web page; CI-V (USB and network), so RS-BA1 and Icom's apps cannot connect; pairing new Bluetooth devices (a headset paired under the stock firmware works as it is) |
 | Power | Charging while on; charge, voltages, currents; a note when the battery runs low, and no transmitting on an empty battery without DC | |
-| Menus | SET > Function, Time Set, WLAN Set, My Station, Battery; SCOPE, CS, CD, GPS, KEYER | The other SET groups; AUDIO, VOICE, METER, SWR, MEMORY, SCAN, MPAD, RECORD, DV MEMORY, DV A-RPLY, DV GW, PICTURE, DTMF, PRESET; the SPEECH, CALL, MPAD and SCAN keys |
+| Menus | SET > Function, Time Set, WLAN Set, My Station, Battery; SCOPE, MEMORY, CS, CD, GPS, KEYER | The other SET groups; AUDIO, VOICE, METER, SWR, SCAN, MPAD, RECORD, DV MEMORY, DV A-RPLY, DV GW, PICTURE, DTMF, PRESET; the SPEECH, CALL, MPAD and SCAN keys |
 
 ### Open705's FPGA (in testing)
 

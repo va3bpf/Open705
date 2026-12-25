@@ -175,6 +175,27 @@ static void test_layouts(void)
         settings_get(&s);
         CHECK_EQ(s.bt_af, 0x33);        /* stock's default, not the padding */
     }
+
+    /* the layout before the VFOs: 224 bytes, no padding at its end, so a
+     * file then leaves them 0 (VFO A, no channel, SPLIT off) */
+    {
+        uint8_t old[224];
+        struct settings s;
+
+        CHECK_EQ((int)offsetof(struct settings, fdv_mode), 223);
+        CHECK_EQ((int)offsetof(struct settings, vfo), 224);
+        CHECK_EQ((int)offsetof(struct settings, vfo_hz), 232);
+        CHECK_EQ((int)sizeof(struct settings), 240);
+        memset(old, 0x55, sizeof old);
+        put_file("SETTINGS.BIN", 51, old, sizeof old, 1);
+        restart();
+        settings_load();
+        settings_get(&s);
+        CHECK_EQ(s.vfo, 0);
+        CHECK_EQ(s.memo, 0);
+        CHECK_EQ(s.split, 0);
+        CHECK_EQ(s.vfo_hz[1], 0);
+    }
 }
 
 /* a change goes to the card SETTINGS_SAVE_DELAY_MS after the last one, once */

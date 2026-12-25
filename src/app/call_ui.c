@@ -22,6 +22,8 @@
 #include "settings.h"
 #include "softkeys.h"
 #include "theme.h"
+#include "radio.h"
+#include "../modes/fdv.h"
 
 #define HOLD_MS 5000                    /* a call stays on show this long after it ends */
 #define ROWS    7                       /* the history list's rows on a page */
@@ -52,6 +54,7 @@ static const char *mode_name(int mode)
     case CALL_M17:    return "M17";
     case CALL_NXDN48: return "NXDN-N";
     case CALL_NXDN96: return "NXDN";
+    case CALL_FDV:    return "FreeDV";
     default:          return "?";
     }
 }
@@ -131,7 +134,7 @@ static void describe(const struct call_entry *e, struct desc *d)
             d->place_msg = 1;
         }
         break;
-    default: {                          /* YSF, M17: the callsigns */
+    default: {                          /* YSF, M17: the callsigns; FreeDV's text */
         const char *s = t[CALL_T_DST];
 
         while (*s == '*')
@@ -205,7 +208,8 @@ static void set(lv_obj_t *l, const char *text)
 
 static void set_colour(lv_obj_t *l, uint32_t rgb)
 {
-    lv_obj_set_style_text_color(l, ui_c(rgb), 0);
+    if (l)
+        lv_obj_set_style_text_color(l, ui_c(rgb), 0);
 }
 
 static void show(lv_obj_t *o, int on)
@@ -233,9 +237,102 @@ static void on_call_tap(lv_event_t *e)
 
 /* ------------------------------------------------------------ the line and the card */
 
+/* The line, "RX: JA1XYZ" as stock shows a D-STAR caller, never over
+ * anything and never squeezing anything.
+ *   NORMAL  right of the S-meter, where the TX figures are while sending
+ *           (layout "call_row"), one row in smaller type, its foot on
+ *           the bar's lower line; nothing moves:
+ *             S 1 3 5 7 9 +20 ...
+ *             ▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮▮   RX: BD4ABC  Wang Wei  TG 46001  0:12
+ *   EXPD    the scope enlarged, as stock: the tags hidden, the small
+ *           frequency up where they were, the line where it was
+ *           ("call_row_x"):
+ *             [DV][FIL3]  14.236.00
+ *             S▮▮▮▮▮▮  RX: BD4ABC  Wang Wei  0:12
+ * Neither while sending (the TX figures show): all back as it was. */
+enum { L_NORMAL, L_EXPD, L_N };
+
+#define FREQ_X_UP   32                  /* the small frequency, to the tags' row */
+
+static struct line {
+    lv_obj_t *box, *caller, *name, *dst, *time;
+    char rx[24];                        /* "RX: " and the caller */
+} lines[L_N];
+
+/* what moves, and where it was */
 static struct {
-    lv_obj_t *box, *caller, *name, *dst, *time, *mode;
-} line;
+    lv_obj_t *tags, *freq_x, *tx_row, *row[L_N];
+    int freq_x_y;
+    int now;                            /* the line on show: L_*, -1 none */
+} mv = { .now = -1 };
+
+static void move_y(lv_obj_t *o, int y)
+{
+    if (o)
+        lv_obj_set_y(o, y);
+}
+
+/* the screen as it was (@w -1) or made room for line @w */
+static void make_room(int w)
+{
+    if (w == mv.now)
+        return;
+    mv.now = w;
+    show(mv.tags, w != L_EXPD);
+    move_y(mv.freq_x, mv.freq_x_y - (w == L_EXPD ? FREQ_X_UP : 0));
+}
+
+/* which line shows a call now: L_*, or -1 (sending) */
+static int line_where(void)
+{
+    if (mv.tx_row && !lv_obj_has_flag(mv.tx_row, LV_OBJ_FLAG_HIDDEN))
+        return -1;
+    for (int i = 0; i < L_N; i++)
+        if (lines[i].box && lv_obj_is_visible(mv.row[i]))
+            return i;
+    return -1;
+}
+
+/* @on: the line where it goes (returned, -1 none), else none */
+static int show_line(int on)
+{
+    int w = on ? line_where() : -1;
+
+    for (int i = 0; i < L_N; i++)
+        show(lines[i].box, i == w);
+    make_room(w);
+    return w;
+}
+
+/* a label of @f in line @row, its baseline on the caller's (font @big):
+ * the row lines up the labels' feet, below the baseline by each font's
+ * own descent */
+static lv_obj_t *line_text(lv_obj_t *row, const lv_font_t *f, const lv_font_t *big, uint32_t c)
+{
+    lv_obj_t *t = ui_text(row, f, c, "");
+
+    lv_obj_set_style_translate_y(t, f->base_line - big->base_line, 0);
+    return t;
+}
+
+/* the line in @parent's box: one row, its feet at the box's, cut at its
+ * right end; the caller in @big, the rest in @small */
+static void line_make(struct line *l, lv_obj_t *parent, const lv_font_t *big,
+                      const lv_font_t *small, int gap)
+{
+    lv_obj_t *o = l->box = ui_box(parent, 0, 0, lv_obj_get_width(parent), lv_obj_get_height(parent));
+
+    lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(o, on_call_tap, LV_EVENT_CLICKED, 0);
+    lv_obj_set_flex_flow(o, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(o, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+    lv_obj_set_style_pad_column(o, gap, 0);
+    l->caller = ui_text(o, big, UI_FG, "");
+    l->name = line_text(o, small, big, UI_FG);
+    l->dst = line_text(o, small, big, UI_CYAN);
+    l->time = line_text(o, small, big, UI_GREEN);
+    show(o, 0);
+}
 
 static struct {
     lv_obj_t *box, *caller, *sub, *name, *place, *dst, *time, *extra, *rx;
@@ -243,33 +340,21 @@ static struct {
 
 void call_ui_attach(lv_obj_t *screen)
 {
-    lv_obj_t *f = ui_layout_find("freq"), *sc = ui_layout_find("scope"), *row, *o;
+    lv_obj_t *sc = ui_layout_find("scope"), *o;
+    static const char *const rows[L_N] = { "call_row", "call_row_x" };
 
-    lv_memzero(&line, sizeof line);
+    lv_memzero(lines, sizeof lines);
     lv_memzero(&card, sizeof card);
-    if (f) {                            /* the chips' row, in the VFO panel */
-        lv_obj_t *panel = lv_obj_get_parent(f);
-
-        int w;
-
-        lv_obj_update_layout(panel);
-        w = lv_obj_get_width(panel) - 134 - 6;
-        o = line.box = ui_box(panel, 134, 52, w, 23);
-        ui_panel_style(o, 5, UI_PANEL, UI_PANEL_HI, 0x2E6E86);
-        lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(o, on_call_tap, LV_EVENT_CLICKED, 0);
-        row = ui_box(o, 6, 0, w - 6 - 52, 23);     /* the mode at the right end */
-        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_column(row, 8, 0);
-        line.caller = ui_text(row, &ui_font_bold_16, UI_FG, "");
-        line.name = ui_text(row, &ui_font_semi_14, UI_FG, "");
-        line.dst = ui_text(row, &ui_font_semi_14, UI_CYAN, "");
-        line.time = ui_text(row, &ui_font_semi_14, UI_GREEN, "");
-        line.mode = ui_text(o, &ui_font_semi_12, UI_DIM, "");
-        lv_obj_align(line.mode, LV_ALIGN_RIGHT_MID, -6, 0);
-        show(o, 0);
-    }
+    lv_memzero(&mv, sizeof mv);
+    mv.now = -1;
+    mv.tags = ui_layout_find("tags");
+    mv.freq_x = ui_layout_find("freq_line");
+    mv.tx_row = ui_layout_find("tx_row");
+    mv.freq_x_y = mv.freq_x ? lv_obj_get_y(mv.freq_x) : 0;
+    if ((mv.row[L_NORMAL] = ui_layout_find(rows[L_NORMAL])))     /* 178 px: smaller */
+        line_make(&lines[L_NORMAL], mv.row[L_NORMAL], &ui_font_semi_14, &ui_font_semi_12, 6);
+    if ((mv.row[L_EXPD] = ui_layout_find(rows[L_EXPD])))
+        line_make(&lines[L_EXPD], mv.row[L_EXPD], &ui_font_bold_16, &ui_font_semi_14, 10);
     if (sc) {                           /* over the top of the scope */
         lv_area_t a;
 
@@ -300,14 +385,16 @@ void call_ui_attach(lv_obj_t *screen)
     }
 }
 
-static void update_line(const struct call_entry *e, const struct desc *d, const char *t)
+static void update_line(struct line *l, const struct call_entry *e, const struct desc *d, const char *t)
 {
-    set(line.caller, d->caller);
-    set(line.name, d->place_msg ? d->place : d->name);
-    set_colour(line.name, d->place_msg ? UI_AMBER : UI_FG);
-    set(line.dst, d->dst[0] ? d->dst : "");
-    set(line.time, t);
-    set(line.mode, mode_name(e->mode));
+    (void)e;
+    lv_snprintf(l->rx, sizeof l->rx, "RX: %s", d->caller);
+    set(l->caller, l->rx);
+    set(l->name, d->place_msg ? d->place : d->name);
+    set_colour(l->name, d->place_msg ? UI_AMBER : UI_FG);
+    set(l->dst, d->dst[0] ? d->dst : "");
+    set_colour(l->dst, UI_CYAN);
+    set(l->time, t);
 }
 
 static void update_card(const struct call_entry *e, const struct desc *d, const char *t, int active)
@@ -686,6 +773,50 @@ int call_ui_input(const struct input_event *e)
 
 /* ------------------------------------------------------------ the update */
 
+/* FreeDV's text: shown this long after it came */
+#define FDV_TEXT_MS 60000
+
+void call_ui_fdv(int on)
+{
+    static char snr[16];
+    static uint32_t sync_ms;            /* when it was last in sync */
+    int sync = fdv_status.sync;
+    uint32_t now = now_ms();
+
+    const char *text;
+    struct line *l;
+    int w;
+
+    if (!on)
+        return;                         /* call_ui_update() had the line */
+    if (sync)
+        sync_ms = now;
+    /* shown, as a DV call's, only while in sync and HOLD_MS after; not
+     * with a card on show (CARD: a call with the text) */
+    if ((card.box && !lv_obj_has_flag(card.box, LV_OBJ_FLAG_HIDDEN)) ||
+        !sync_ms || now - sync_ms >= HOLD_MS) {
+        show_line(0);
+        return;
+    }
+    if ((w = show_line(1)) < 0)
+        return;
+    l = &lines[w];
+    text = fdv_status.text[0] && now - fdv_status.text_ms < FDV_TEXT_MS
+           ? (const char *)fdv_status.text : "";
+    lv_snprintf(snr, sizeof snr, "SNR %d dB", fdv_status.snr);
+    /* RX: VA3BPF  SYNC  SNR 6 dB */
+    if (text[0])
+        lv_snprintf(l->rx, sizeof l->rx, "RX: %s", text);
+    else
+        l->rx[0] = 0;
+    set(l->caller, l->rx);
+    set(l->name, "SYNC");
+    set_colour(l->name, sync ? UI_GREEN : UI_FAINT);
+    set(l->dst, sync ? snr : "");
+    set_colour(l->dst, UI_FG);
+    set(l->time, "");
+}
+
 void call_ui_update(uint32_t hz, int dv, int sig_db)
 {
     static struct call c;
@@ -695,7 +826,7 @@ void call_ui_update(uint32_t hz, int dv, int sig_db)
     struct call_entry e;
     struct desc d;
     char t[16];
-    int on, mode = call_ui_show();
+    int on, w, mode = call_ui_show();
     uint32_t now = now_ms();
 
     call_rx_get(&c);                    /* 0: it was changing; the last copy stands */
@@ -721,13 +852,15 @@ void call_ui_update(uint32_t hz, int dv, int sig_db)
         call_log_make(&c, hz, peak, &e);
         describe(&e, &d);
         duration(t, sizeof t, ((c.active ? now : c.last_ms) - c.start_ms) / 1000);
-        if (mode == CALL_SHOW_LINE && line.box)
-            update_line(&e, &d, t);
         if (mode == CALL_SHOW_CARD && card.box)
             update_card(&e, &d, t, c.active);
     }
-    show(line.box, on && mode == CALL_SHOW_LINE);
     show(card.box, on && mode == CALL_SHOW_CARD);
+    if (!(radio.rx && RADIO_MODE_FDV(radio.mode))) {    /* FreeDV: call_ui_fdv() has it */
+        w = show_line(on && mode == CALL_SHOW_LINE);
+        if (w >= 0)
+            update_line(&lines[w], &e, &d, t);
+    }
 
     if (pg.want != W_STAY) {            /* a page asked for by a touch or key */
         if (!pg.root && ui_popup_is_open())

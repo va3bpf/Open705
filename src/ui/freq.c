@@ -1,5 +1,5 @@
-/* The frequency display: three labels on one baseline (dim leading zeros,
- * the rest of MHz and kHz, the Hz part to 10 Hz as on the stock screen)
+/* The frequency display: two labels on one baseline (MHz and kHz, the Hz
+ * part to 10 Hz as on the stock screen; no leading zeros, as stock's)
  * and the step mark, a small triangle over the digit the step moves.
  *
  * The digit fonts are tabular (tools/mkfont.py --tabular): every digit has
@@ -12,7 +12,7 @@
 #define SMALL (&ui_font_freq_36)
 
 struct freq {
-    lv_obj_t *zeros, *main, *hz, *bar;
+    lv_obj_t *main, *hz, *bar;
     uint32_t hz_shown, step;
     int digit_w, dot_w, small_digit_w, small_dot_w;
     int top, small_top;                 /* the digits' tops, the step mark over them */
@@ -126,10 +126,8 @@ lv_obj_t *ui_freq_create(lv_obj_t *parent, int x, int y)
     lv_obj_set_user_data(o, f);
     lv_obj_add_event_cb(o, on_delete, LV_EVENT_DELETE, f);
 
-    f->zeros = ui_text(o, BIG, 0x343E4E, "");
     f->main = ui_text(o, BIG, UI_FG, "");
     f->hz = ui_text(o, SMALL, UI_FG, "");    /* the colour of the big digits */
-    lv_obj_set_pos(f->zeros, 0, HEAD);
     lv_obj_set_y(f->main, HEAD);
     /* the small digits on the big ones' baseline */
     lv_obj_set_pos(f->hz, 6 * f->digit_w + f->dot_w, HEAD + ascent(BIG) - ascent(SMALL));
@@ -147,16 +145,15 @@ void ui_freq_set(lv_obj_t *o, uint32_t hz)
 {
     struct freq *f = lv_obj_get_user_data(o);
     unsigned mhz = hz / 1000000 % 1000, khz = hz / 1000 % 1000, rest = hz % 1000;
-    int zeros = mhz >= 100 ? 0 : mhz >= 10 ? 1 : 2;
+    int lead = mhz >= 100 ? 0 : mhz >= 10 ? 1 : 2;   /* MHz digits short of three */
     char text[16];
 
     if (hz == f->hz_shown)
         return;
     f->hz_shown = hz;
-    lv_label_set_text(f->zeros, zeros == 2 ? "00" : zeros == 1 ? "0" : "");
     lv_snprintf(text, sizeof text, "%u.%03u", mhz, khz);
     lv_label_set_text(f->main, text);
-    lv_obj_set_x(f->main, zeros * f->digit_w);
+    lv_obj_set_x(f->main, lead * f->digit_w);  /* right-aligned: blank before */
     lv_snprintf(text, sizeof text, ".%02u", rest / 10);
     lv_label_set_text(f->hz, text);
     place_bar(f);                       /* the mark over the new digit's middle */

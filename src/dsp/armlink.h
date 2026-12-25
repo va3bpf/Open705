@@ -49,6 +49,12 @@ extern int link_play_word;              /* this frame's word from the ARM */
 extern int link_out;                    /* the word for the ARM, 0 none: main.c sends it next frame */
 
 extern const struct rx_machine rx_link; /* RX_DSTAR .. RX_NXDN96 */
+/* FreeDV (RX_FDV): the SSB receiver's audio (upper sideband, the
+   set-up's passband and AGC), decimated to the receive rate, in the
+   discriminator's words (1D, Q15); the sound the ARM's. Transmitting,
+   tx.c's USB modulates the ARM's samples in the frequency's words, as
+   audio: full scale 32768 (link_tx_audio()). */
+extern const struct rx_machine rx_fdv;
 
 void link_audio_word(int w);            /* the 7F word */
 /* every frame: the receive audio, -1..1, left and right (the same in
@@ -60,5 +66,7 @@ void link_tx_start(void);
 /* every frame while transmitting: a 48 kHz sample of the transmit audio
    (about -1..1) in, link_play_word taken; the frequency, Hz, out */
 float link_tx(float mic);
+/* as link_tx(), the ARM's sample as audio, about -1..1 (FreeDV) */
+float link_tx_audio(float mic);
 
 #endif

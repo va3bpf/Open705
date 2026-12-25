@@ -228,6 +228,35 @@ static float link_rx_power(void)
 
 const struct rx_machine rx_link = { "link", link_rx_reset, link_rx, link_rx_power };
 
+/* FreeDV: ssb.c's receiver on the upper sideband, its audio to the ARM */
+static void fdv_reset(const struct rx_setup *s)
+{
+  struct rx_setup u = *s;
+
+  rates();
+  if (d_rx.n != D_TAPS * k_rx)
+    dec_set(&d_rx, k_rx);       /* the first time */
+  u.mode = RX_USB;
+  rx_ssb.reset(&u);
+}
+
+static float fdv_rx(const struct rx_frame *f)
+{
+  float v;
+
+  rates();
+  if (dec_put(&d_rx, rx_ssb.frame(f) * 32768.0f, &v))
+    link_out = sample_word(LINK_TAG_RX, v);
+  return 0.0f;                  /* the sound: the ARM's */
+}
+
+static float fdv_power(void)
+{
+  return rx_ssb.power();
+}
+
+const struct rx_machine rx_fdv = { "FreeDV", fdv_reset, fdv_rx, fdv_power };
+
 void link_tx_start(void)
 {
   rates();
@@ -251,6 +280,11 @@ float link_tx(float mic)
   if (dec_put(&d_mic, mic * 32768.0f, &v))
     link_out = sample_word(LINK_TAG_MIC, v);
   return y_tx * (LINK_DEV_FULL / 32768.0f);
+}
+
+float link_tx_audio(float mic)
+{
+  return link_tx(mic) * (1.0f / LINK_DEV_FULL);
 }
 
 /* The interpolator: the ARM's samples come one every k_tx frames; frame

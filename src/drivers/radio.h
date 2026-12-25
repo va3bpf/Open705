@@ -7,14 +7,27 @@
 /* the modes, in the order of the MODE screen: its page 1, the stock ones,
  * then page 2, the digital voice modes (ours: src/modes on the ARM, our
  * DSP program their front end): DV is D-STAR, NXDN48 NXDN-N (4800 bit/s), NXDN96 NXDN
- * (9600 bit/s) */
+ * (9600 bit/s), FDV FreeDV (700D, 700E or 1600: radio_fdv_mode) */
 enum { RADIO_LSB, RADIO_USB, RADIO_CW, RADIO_CWR, RADIO_RTTY, RADIO_AM, RADIO_FM, RADIO_WFM,
        RADIO_DV, RADIO_DMR, RADIO_YSF, RADIO_P25, RADIO_M17, RADIO_NXDN48, RADIO_NXDN96,
-       RADIO_MODES };
+       RADIO_FDV, RADIO_MODES };
+/* their names, as the screen shows them and MEMORY.CSV holds them:
+ * static const char *const names[RADIO_MODES] = RADIO_MODE_NAMES; */
+#define RADIO_MODE_NAMES { "LSB", "USB", "CW", "CW-R", "RTTY", "AM", "FM", "WFM", \
+                           "DV", "DMR", "YSF", "P25", "M17", "NXDN-N", "NXDN", "FreeDV" }
 
 /* a digital voice mode: received through FM's front end, demodulated and
- * decoded by our DSP program */
-#define RADIO_MODE_DV(m) ((m) >= RADIO_DV && (m) < RADIO_MODES)
+ * decoded on the ARM, our DSP program its front end */
+#define RADIO_MODE_DV(m) ((m) >= RADIO_DV && (m) <= RADIO_NXDN96)
+/* FreeDV: an audio modem on the upper sideband; our DSP program's SSB
+ * receiver and transmitter, the modem and vocoder on the ARM (modes/fdv.c) */
+#define RADIO_MODE_FDV(m) ((m) == RADIO_FDV)
+
+/* FreeDV's own mode (FIL picks it, kept in SETTINGS.BIN); modes/fdv.h names them */
+enum { RADIO_FDV_700D, RADIO_FDV_700E, RADIO_FDV_1600, RADIO_FDV_MODES };
+int radio_fdv_mode(void);
+const char *radio_fdv_name(int m);    /* "700D" */
+void radio_set_fdv_mode(int m);
 
 /* P.AMP / ATT on HF, in the order the stock P.AMP key steps through them */
 enum { RADIO_PAMP1, RADIO_PAMP2, RADIO_PAMP_OFF, RADIO_ATT, RADIO_PREAMPS };
@@ -142,6 +155,16 @@ int radio_rx_led(void);                /* 1: the RX LED on (squelch open, or a d
  * radio_tx_drive, when 0..FF, the drive by hand instead (-1: from the
  * power). */
 extern volatile int radio_want_tx, radio_want_dsp_flash;
+/* SPLIT (app/radio_ui.c): radio_split_hz not 0, a transmission goes out
+ * there in radio_split_mode (the other VFO's), and the receiver comes back
+ * after. Without it, it goes out on the station as shown: RIT moves only
+ * the receiver, as stock's. Taken when a transmission starts. */
+extern volatile uint32_t radio_split_hz;
+extern volatile int radio_split_mode;
+/* 1 from just before the receiver moves to the transmit frequency (SPLIT,
+ * RIT) until it is back: radio.hz is not the station's meanwhile, so the
+ * VFO must not follow it */
+extern volatile int radio_tx_away;
 /* radio_hold = 1: radio_poll() stops using the DSP link (once a
  * transmission is over) and sets radio_held, so that the remote task may
  * reconfigure the FPGA ("fpga", remote/dsp_cmd.c); 0: it goes on. */

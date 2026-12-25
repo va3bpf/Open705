@@ -1,8 +1,8 @@
-/* The frequency display (freq.c):  0 14.100 .00
+/* The frequency display (freq.c):   14.100 .00
  *
- * MHz and kHz in large digits, 100 and 10 Hz in smaller amber ones; leading zeros
- * of the MHz part dim (every frequency shows three MHz digits, so digits
- * never move); a small triangle over the digit the tuning step moves
+ * MHz and kHz in large digits, 100 and 10 Hz in smaller ones; right-aligned,
+ * blank where the MHz part has fewer than three digits (as stock's: no
+ * leading zeros), so digits never move; a small triangle over the digit the tuning step moves
  * (its highest digit for steps such as 8.33 kHz). */
 #ifndef UI_FREQ_H
 #define UI_FREQ_H

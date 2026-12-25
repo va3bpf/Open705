@@ -13,6 +13,8 @@
 #include "refcal_ui.h"
 #include "wifi_ui.h"
 #include "battery_ui.h"
+#include "memory.h"
+#include "memory_ui.h"
 #include "keys.h"
 #include "radio_ui.h"
 #include "menu_ui.h"
@@ -238,7 +240,7 @@ static void on_icon_draw(lv_event_t *e)
 
 /* ------------------------------------------------------------ what the pages hold */
 
-enum act { A_NONE, A_SCOPE, A_SET, A_HISTORY, A_GPS, A_MYST, A_KEYER };
+enum act { A_NONE, A_SCOPE, A_SET, A_HISTORY, A_GPS, A_MYST, A_KEYER, A_MEMORY };
 
 struct tile_def {
     const char *name;
@@ -248,7 +250,7 @@ struct tile_def {
 
 static const struct tile_def menu_tiles[2][10] = {
     { { "SCOPE", I_SCOPE, A_SCOPE }, { "AUDIO", I_AUDIO, A_NONE }, { "VOICE", I_VOICE, A_NONE },
-      { "METER", I_METER, A_NONE }, { "SWR", I_SWR, A_NONE }, { "MEMORY", I_MEMORY, A_NONE },
+      { "METER", I_METER, A_NONE }, { "SWR", I_SWR, A_NONE }, { "MEMORY", I_MEMORY, A_MEMORY },
       { "SCAN", I_SCAN, A_NONE }, { "MPAD", I_MPAD, A_NONE }, { "RECORD", I_RECORD, A_NONE },
       { "SET", I_SET, A_SET } },
     { { "DV MEMORY", I_DVMEM, A_NONE }, { "CS", I_CS, A_MYST }, { "CD", I_CD, A_HISTORY },
@@ -288,10 +290,11 @@ enum { Q_HISTORY, Q_CALL, Q_N };
 /* ------------------------------------------------------------ the pages */
 
 enum page { P_NONE, P_MENU1, P_MENU2, P_SET, P_QUICK, P_GPS, P_TIME, P_FUNC, P_REF, P_WLAN, P_BATT,
-            P_MYST, P_KEYER };
-/* the pages that are lists */
+            P_MYST, P_KEYER, P_MEMGRP, P_MEMCH };
+/* the pages that are lists (P_MEMGRP: MEMORY's groups; P_MEMCH, a group's
+ * channels, is memory_ui.c's own) */
 #define IS_LIST(p) ((p) == P_SET || (p) == P_QUICK || (p) == P_TIME || (p) == P_FUNC || (p) == P_MYST || \
-                    (p) == P_KEYER)
+                    (p) == P_KEYER || (p) == P_MEMGRP)
 /* the pages whose rows' values the MAIN dial changes (a second touch:
  * on, again: off) */
 #define IS_EDIT(p) ((p) == P_TIME || (p) == P_KEYER)
@@ -307,6 +310,8 @@ static struct {
     lv_obj_t *row[ROWS], *row_text[ROWS], *row_value[ROWS], *thumb;
     int list_x;                         /* a list's left edge */
     int edit;                           /* TIME SET: the value being changed by the MAIN dial */
+    int mem_group;                      /* MEMORY: the group whose channels are shown */
+    int mem_from_vfo;                   /* the groups opened by VFO/MEMORY's GROUP: return closes */
 } pg;
 
 static lv_obj_t *note;
@@ -350,6 +355,16 @@ static void act(enum act a, const char *name)
     case A_GPS: want(P_GPS); break;
     case A_MYST: pg.sel = pg.top = 0; want(P_MYST); break;
     case A_KEYER: pg.sel = pg.top = 0; want(P_KEYER); break;
+    case A_MEMORY: {                    /* the groups, the chosen channel's lit */
+        struct settings s;
+
+        settings_get(&s);
+        pg.sel = s.mem_group < MEMORY_GROUPS ? s.mem_group : 0;
+        pg.top = pg.sel / ROWS * ROWS;
+        pg.mem_from_vfo = 0;
+        want(P_MEMGRP);
+        break;
+    }
     default:
         lv_snprintf(t, sizeof t, "%s: not yet", name);
         menu_ui_note(t);
@@ -370,6 +385,21 @@ static void on_page_no(lv_event_t *e)
     want((int)(intptr_t)lv_event_get_user_data(e) ? P_MENU2 : P_MENU1);
 }
 
+/* MEMORY's way back: a group's channels to the groups; the groups to
+ * MENU, or closed when VFO/MEMORY's GROUP opened them */
+static void mem_back(void)
+{
+    if (pg.at == P_MEMCH) {
+        pg.sel = pg.mem_group;
+        pg.top = pg.sel / ROWS * ROWS;
+        want(P_MEMGRP);
+    } else if (pg.mem_from_vfo) {
+        close_all();
+    } else {
+        want(P_MENU1);
+    }
+}
+
 static void on_return(lv_event_t *e)
 {
     (void)e;
@@ -377,6 +407,8 @@ static void on_return(lv_event_t *e)
         want(P_SET);
     else if (pg.at == P_SET || pg.at == P_KEYER)
         want(P_MENU1);
+    else if (pg.at == P_MEMGRP)
+        mem_back();
     else
         close_all();
 }
@@ -447,6 +479,16 @@ static void build_wlan(void)
 {
     pg.root = frame(0, "WLAN SET");
     wifi_ui_build(pg.root, BAR_H, wlan_exit);
+}
+
+static void build_memch(void)
+{
+    struct settings s;
+
+    settings_get(&s);
+    pg.root = frame(0, "MEMORY");
+    memory_ui_build(pg.root, BAR_H, pg.mem_group, s.mem_group == pg.mem_group ? s.mem_ch : 0, mem_back,
+                    close_all);
 }
 
 static void build_batt(void)
@@ -689,6 +731,11 @@ static void list_open(int i)
         my_open(i);
         return;
     }
+    if (pg.at == P_MEMGRP) {            /* the group's channels */
+        pg.mem_group = i;
+        want(P_MEMCH);
+        return;
+    }
     if (pg.at == P_SET) {
         if (i == SET_WLAN || i == SET_BATT) {
             want(i == SET_WLAN ? P_WLAN : P_BATT);
@@ -743,9 +790,9 @@ static void build_list(enum page p)
     pg.list_x = x;
     pg.root = frame(x, p == P_QUICK ? "QUICK MENU" : p == P_TIME ? "TIME SET"
                        : p == P_FUNC ? "FUNCTION" : p == P_MYST ? "MY STATION"
-                       : p == P_KEYER ? "KEYER SET" : "SET");
+                       : p == P_KEYER ? "KEYER SET" : p == P_MEMGRP ? "MEMORY GROUP" : "SET");
     pg.n = p == P_QUICK ? (pg.dv ? Q_N : 0) : p == P_TIME ? 1 : p == P_FUNC ? 2
-         : p == P_MYST ? MY_N : p == P_KEYER ? K_N : N_SET;
+         : p == P_MYST ? MY_N : p == P_KEYER ? K_N : p == P_MEMGRP ? MEMORY_GROUPS : N_SET;
     for (int r = 0; r < ROWS; r++) {
         lv_obj_t *b = ui_box(pg.root, 0, BAR_H + r * rh, w, rh);
 
@@ -833,6 +880,13 @@ static void list_update(void)
                 value = t;
             } else if (pg.at == P_SET) {
                 name = set_groups[i];
+            } else if (pg.at == P_MEMGRP) {    /* "00:", its name or (BLANK), as stock's */
+                static char nm[MEMORY_NAME + 1];
+
+                lv_snprintf(t, sizeof t, "%02d:", i);
+                name = t;
+                memory_group_name(i, nm, sizeof nm);
+                value = nm[0] ? nm : "(BLANK)";
             } else {
                 name = quick_name(i);
                 if (i == Q_CALL)
@@ -874,6 +928,14 @@ void menu_ui_quick(void)
     }
 }
 
+void menu_ui_memory_open(int group)
+{
+    pg.sel = group >= 0 && group < MEMORY_GROUPS ? group : 0;
+    pg.top = pg.sel / ROWS * ROWS;
+    pg.mem_from_vfo = 1;
+    want(P_MEMGRP);
+}
+
 int menu_ui_is_open(void)
 {
     return pg.at != P_NONE;
@@ -883,7 +945,8 @@ int menu_ui_input(const struct input_event *e)
 {
     if (pg.at == P_NONE)
         return 0;
-    if (ui_popup_is_open() && pg.at == P_MYST) {        /* the entry over My Station */
+    if (ui_popup_is_open() && (pg.at == P_MYST || pg.at == P_MEMCH)) {
+        /* the entry over My Station; MEMORY's menu, question or entry */
         if (e->type == INPUT_KEY && e->value && e->id == KEY_EXIT)
             ui_popup_close();
         return 1;
@@ -901,6 +964,8 @@ int menu_ui_input(const struct input_event *e)
                 key_move(pg.sel, counts / 4);
             else if (pg.at == P_REF)
                 refcal_ui_dial(counts / 4);
+            else if (pg.at == P_MEMCH)
+                memory_ui_dial(counts / 4);
             else if (pg.at != P_GPS && pg.at != P_WLAN && pg.at != P_BATT)
                 list_move(counts / 4);
         }
@@ -930,6 +995,8 @@ int menu_ui_input(const struct input_event *e)
             want(P_MENU2);
         else if (pg.at == P_SET)
             want(P_MENU1);
+        else if (pg.at == P_MEMGRP || pg.at == P_MEMCH)
+            mem_back();
         else
             close_all();
         return 1;
@@ -945,6 +1012,8 @@ int menu_ui_input(const struct input_event *e)
     case KEY_MULTI_PUSH:                /* MULTI pushed: the choice opens, as a second touch */
         if (IS_LIST(pg.at) && pg.sel < pg.n)
             list_open(pg.sel);
+        else if (pg.at == P_MEMCH)
+            memory_ui_push();
         return 1;
     default:
         return 0;                       /* the others go on to the main screen */
@@ -969,6 +1038,8 @@ void menu_ui_update(int dv)
             wifi_ui_closed();
         if (pg.at == P_BATT)
             battery_ui_closed();
+        if (pg.at == P_MEMCH)
+            memory_ui_closed();
         pg.root = 0;
         pg.at = P_NONE;
         pg.edit = 0;
@@ -986,6 +1057,8 @@ void menu_ui_update(int dv)
                 build_wlan();
             else if (pg.at == P_BATT)
                 build_batt();
+            else if (pg.at == P_MEMCH)
+                build_memch();
             else
                 build_list(pg.at);
         }
@@ -1002,4 +1075,10 @@ void menu_ui_update(int dv)
         wifi_ui_update();
     if (pg.at == P_BATT)
         battery_ui_update();
+    if (pg.at == P_MEMCH) {
+        char t[12];
+
+        memory_ui_update();
+        lv_label_set_text(pg.page_no, memory_ui_page(t, sizeof t));
+    }
 }

@@ -70,6 +70,7 @@
 #include "ysf.h"
 #include "nxdn.h"
 #include "dstar.h"
+#include "fdv.h"
 
 #define VOC_STACK   8192                /* words: 32 KB */
 #define BENCH_MAX   3000                /* frames: 60 s of voice */
@@ -164,6 +165,7 @@ static const struct dv_mode *mode_of(int m)
     case RADIO_NXDN48: return &dv_nxdn48;
     case RADIO_NXDN96: return &dv_nxdn96;
     case RADIO_DV: return &dv_dstar;
+    case RADIO_FDV: return &dv_fdv;
     default: return 0;
     }
 }
@@ -208,6 +210,8 @@ static void link_run(void)
     }
     if (ring_mic.wr != ring_mic.rd) {
         static int16_t out[256 * LINK_TX_PER];
+        int per = m->tx_per ? m->tx_per : LINK_TX_PER;  /* FreeDV: 1 */
+        int step = m->tx_step ? m->tx_step : LINK_STEP;
 
         if (!transmitting || ticks() - mic_last > TX_GAP_MS * TICKS_PER_MS) {
             transmitting = 1;
@@ -226,15 +230,15 @@ static void link_run(void)
             t0 = ticks();
             for (int i = 0; i < n; i++)
                 if (!m->tx_sample(ring_mic.x[(ring_mic.rd + (uint32_t)i) & (LINK_RING - 1)],
-                                  out + i * LINK_TX_PER) && !tx_sent)
+                                  out + i * per) && !tx_sent)
                     tx_sent = 1;
             ring_mic.rd += (uint32_t)n;
             t0 = ticks() - t0;
             link.tx_busy += t0;
             if (t0 > link.tx_max)
                 link.tx_max = t0;
-            play_tx_put(out, n * LINK_TX_PER, LINK_STEP);
-            link.tx_out += (uint32_t)(n * LINK_TX_PER);
+            play_tx_put(out, n * per, step);
+            link.tx_out += (uint32_t)(n * per);
             if (tx_sent == 1) {         /* the terminator put: on the air once the rings pass it */
                 tx_sent = 2;
                 tx_off_at = ticks() + (uint32_t)(play_ahead_ms() + TX_DRAIN_MS) * TICKS_PER_MS;
@@ -391,6 +395,21 @@ static void voc_task(void *arg)
     }
 }
 
+/* speech a mode decoded itself (modes.h dv_pcm, FreeDV): 8 kHz, at most
+ * 256 samples, to the DSP as the vocoders' */
+static void pcm_in(const int16_t *s, int n)
+{
+    static int16_t pcm[256], s48[256 * UP6];
+
+    if (!play || n > 256)
+        return;
+    for (int i = 0; i < n; i++)
+        pcm[i] = (int16_t)(s[i] * PLAY_GAIN >> 8);
+    play_audio_start();                 /* once */
+    voc_up6(&up, pcm, n, s48);
+    play_audio_put(s48, n * UP6);
+}
+
 /* a mode's voice frame (modes.h dv_voice): this task's, decoded at once */
 static void voice_in(int codec, const uint8_t *b, int n)
 {
@@ -422,6 +441,7 @@ void voc_start(void)
     xTaskCreate(voc_task, "voc", VOC_STACK, 0, 1, &voc_handle);
     call_rx_frame = frame_in;
     dv_voice = voice_in;
+    dv_pcm = pcm_in;
     scope_rx_sample = link_sample;
 }
 
@@ -513,6 +533,7 @@ static int cmd_link(int argc, char **argv)
         memset(&ysf_stats, 0, sizeof ysf_stats);
         memset(&nxdn_stats, 0, sizeof nxdn_stats);
         memset(&dstar_stats, 0, sizeof dstar_stats);
+        memset(&fdv_stats, 0, sizeof fdv_stats);
         say("cleared\n");
         return CMD_OK;
     }
@@ -521,7 +542,8 @@ static int cmd_link(int argc, char **argv)
         (unsigned long)link.rx, (unsigned long)link.mic, (unsigned long)link.lost,
         (unsigned long)link.tx_out);
     say("receiver %lu us a second of samples (batch most %lu), transmitter %lu (most %lu)\n",
-        link.rx ? us((uint32_t)((uint64_t)link.rx_busy * LINK_RATE / link.rx)) : 0, us(link.rx_max),
+        link.rx ? us((uint32_t)((uint64_t)link.rx_busy * (link_mode == &dv_fdv ? 8000 : LINK_RATE) / link.rx)) : 0,
+        us(link.rx_max),
         link.mic ? us((uint32_t)((uint64_t)link.tx_busy * LINK_AUDIO_RATE / link.mic)) : 0, us(link.tx_max));
     say("M17: syncs %lu, LSFs %lu, stream frames %lu (%lu bad), calls %lu; tx %lu starts, %lu frames, "
         "%lu underruns, audio peak %d\n",
@@ -558,6 +580,16 @@ static int cmd_link(int argc, char **argv)
         (unsigned long)dstar_stats.headers_bad, (unsigned long)dstar_stats.syncs_missed,
         (unsigned long)dstar_stats.voice, (unsigned long)dstar_stats.calls, (unsigned long)dstar_stats.tx_starts,
         (unsigned long)dstar_stats.tx_frames, (unsigned long)dstar_stats.underruns, dstar_stats.tx_peak);
+    say("FreeDV %s: %s, SNR %d dB, text \"%s\"; %lu samples, %lu blocks (most %lu us), %lu speech, "
+        "%lu syncs, %lu texts, %lu dry\n",
+        radio_fdv_name(radio_fdv_mode()), fdv_status.sync ? "sync" : "no sync", fdv_status.snr,
+        (const char *)fdv_status.text, (unsigned long)fdv_stats.rx_samples, (unsigned long)fdv_stats.rx_frames,
+        (unsigned long)fdv_stats.rx_max_us, (unsigned long)fdv_stats.speech, (unsigned long)fdv_stats.syncs,
+        (unsigned long)fdv_stats.texts, (unsigned long)fdv_stats.play_under);
+    say("  tx %lu frames (most %lu us), peak %d, text \"%s\"; %d open failures\n",
+        (unsigned long)fdv_stats.tx_frames, (unsigned long)fdv_stats.tx_max_us, fdv_stats.tx_peak,
+        fdv_stats.tx_text, fdv_stats.open_fail);
+    fdv_stats.tx_peak = 0;
     m17_stats.tx_peak = 0;
     dmr_stats.tx_peak = 0;
     p25_stats.tx_peak = 0;
@@ -623,5 +655,12 @@ int cmd_voc(int argc, char **argv)
         return cmd_test();
     if (same_text(argv[0], "link"))
         return cmd_link(argc, argv);
+    if (same_text(argv[0], "fdv")) {          /* "voc fdv [700D|700E|1600]": FreeDV's mode */
+        for (int m = 0; argc >= 2 && m < RADIO_FDV_MODES; m++)
+            if (same_text(argv[1], radio_fdv_name(m)))
+                radio_set_fdv_mode(m);
+        say("FreeDV %s\n", radio_fdv_name(radio_fdv_mode()));
+        return CMD_OK;
+    }
     return CMD_USAGE;
 }
