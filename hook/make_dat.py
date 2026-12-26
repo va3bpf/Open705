@@ -65,10 +65,15 @@ def main():
     raw[0x9C0064:0x9C0074] = hashlib.md5(stored).digest()
     out.write_bytes(raw)
 
+    # The rebuilt package must pass the same container checks as the stock one.
+    # E packages are all True; J packages carry no auxiliary images, so their
+    # auxiliary check is 'omitted_zero_placeholder' (16 zero bytes, no data).
+    with tempfile.TemporaryDirectory() as d:
+        stock = decode_file(src, Path(d) / "y")["container_checks"]
     with tempfile.TemporaryDirectory() as d:     # decode it back: container, IV, images
         m = decode_file(out, Path(d) / "x")
-        if not all(v is True for v in m["container_checks"].values()):
-            sys.exit(f"make_dat: container checks failed {m['container_checks']}")
+        if m["container_checks"] != stock:
+            sys.exit(f"make_dat: container checks changed {stock} -> {m['container_checks']}")
         if (Path(d) / "x" / "bootstrap.bin").read_bytes() != bytes(boot):
             sys.exit("make_dat: decoded bootstrap differs")
     print(f"{out}: hook {len(hook)} bytes, md5 {hashlib.md5(raw).hexdigest()}, "
