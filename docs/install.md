@@ -107,7 +107,8 @@ What `hook/make_dat.py`, which `build.sh` runs, does with your package:
   and checks that the bootstrap in it is the one it meant to write.
 
 If it stops with an error, no package was written: do not install
-anything. Only `705E140.dat` has been installed on a real radio this way.
+anything. `705E140.dat` and `705J141.dat` have been installed on real
+radios this way (J 1.41 by a user, issue #82).
 
 ## 3. Build the card's programs
 
