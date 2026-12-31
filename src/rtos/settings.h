@@ -92,6 +92,9 @@ struct settings {
     uint8_t vfo_mode[2];                /* each VFO's mode, RADIO_* + 1; 0 none yet */
     uint8_t old_padding5[1];            /* (kept 0) */
     uint32_t vfo_hz[2];                 /* each VFO's frequency; 0 none yet */
+    /* the digital modes' TS, as ts[] for the analog ones: RADIO_DV ..
+     * RADIO_FDV, the step's index + 1; files before it: 0, the default */
+    uint8_t ts_digital[8];
 };
 
 /* the remote task, once the card is open: the newer good file, or the

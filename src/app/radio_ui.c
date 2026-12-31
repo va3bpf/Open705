@@ -213,9 +213,11 @@ static int volume(void)
 /* ------------------------------------------------------------ TS */
 
 /* The stock TS steps (its TS screen) [VM]; 8.33 kHz is 25/3 kHz, the air
- * band's channels. Each mode keeps its own, in SETTINGS.BIN; at first 1 kHz,
- * but FM 20 kHz and WFM 100 kHz as stock's, and the digital voice modes
- * 12.5 kHz, their channels (kept only for the 8 stock modes). TS off: 10 Hz. */
+ * band's channels. Each mode keeps its own, in SETTINGS.BIN (ts[] for the
+ * 8 analog modes, ts_digital[] for the rest); at first 1 kHz, but FM
+ * 20 kHz and WFM 100 kHz as stock's, and the digital voice modes 12.5 kHz,
+ * their channels (6.25 kHz for DMR's or NXDN's narrow raster). TS off:
+ * 10 Hz. */
 static const struct { const char *name; uint32_t num, den; } ts_steps[] = {
     { "0.1k", 100, 1 },     { "0.5k", 500, 1 },     { "1k", 1000, 1 },      { "5k", 5000, 1 },
     { "6.25k", 6250, 1 },   { "8.33k", 25000, 3 },  { "9k", 9000, 1 },      { "10k", 10000, 1 },
@@ -228,13 +230,25 @@ static const struct { const char *name; uint32_t num, den; } ts_steps[] = {
 #define TS_20K  9
 #define TS_100K 12
 
+/* where @mode's TS is kept in @s; 0 none */
+static uint8_t *ts_slot(struct settings *s, int mode)
+{
+    if (mode >= 0 && mode < 8)
+        return &s->ts[mode];
+    if (mode >= RADIO_DV && mode < RADIO_DV + (int)sizeof s->ts_digital && mode < RADIO_MODES)
+        return &s->ts_digital[mode - RADIO_DV];
+    return 0;
+}
+
 static int ts_index(int mode)           /* the mode's TS */
 {
     struct settings s;
+    uint8_t *t;
 
     settings_get(&s);
-    if (mode >= 0 && mode < 8 && s.ts[mode] && s.ts[mode] <= N_TS)
-        return s.ts[mode] - 1;
+    t = ts_slot(&s, mode);
+    if (t && *t && *t <= N_TS)
+        return *t - 1;
     if (RADIO_MODE_DV(mode))
         return TS_12K5;
     return mode == RADIO_FM ? TS_20K : mode == RADIO_WFM ? TS_100K : TS_1K;
@@ -286,10 +300,12 @@ static void ts_chosen(int i)
 {
     struct settings s;
     int mode = tuned_mode();
+    uint8_t *t;
 
     settings_get(&s);
-    if (mode >= 0 && mode < 8)
-        s.ts[mode] = (uint8_t)(i + 1);
+    t = ts_slot(&s, mode);
+    if (t)
+        *t = (uint8_t)(i + 1);
     s.ts_off = 0;                       /* choosing a step means using it */
     settings_set(&s);
 }
@@ -2049,8 +2065,8 @@ static void get(int bind, struct ui_value *v)
     case B_STEP: {
         uint32_t st = step_of(tuned_mode());
 
-        if (st >= 1000)
-            lv_snprintf(text, sizeof text, "TS %lukHz", (unsigned long)(st / 1000));
+        if (st >= 1000)         /* the step's own name: 6.25k, 8.33k, 12.5k as they are */
+            lv_snprintf(text, sizeof text, "TS %sHz", ts_steps[ts_index(tuned_mode())].name);
         else
             lv_snprintf(text, sizeof text, "TS %luHz", (unsigned long)st);
         v->text = text;
