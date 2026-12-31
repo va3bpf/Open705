@@ -8,27 +8,30 @@
  * modes' FPU flags, src/Makefile).
  *
  * The measurement, at a station tuned in AM:
- *   - coarse: four 1024-point spectra (Hann) of 1024 samples each, their
- *     powers summed; the strongest bin within +-COARSE_HZ, its neighbours'
- *     parabola for the fraction of a bin: about 0.1 Hz. The peak against
- *     the mean of the bins round it is the carrier's SNR, which says if
- *     the station is good enough. The same spectra show the station's
+ *   - coarse: one NFFT-point spectrum (Hann) of NFFT samples; the
+ *     strongest bin within +-COARSE_HZ, its neighbours' parabola for the
+ *     fraction of a bin: about 0.03 Hz. The peak against the mean of the
+ *     bins round it is the carrier's SNR, which says if the station is
+ *     good enough. The same spectrum shows the station's
  *     mark (refcal.h): the strongest bin within MARK_BINS of 100 and
  *     200 Hz either side of the carrier, against the median bin;
- *   - fine: FINE_N samples mixed down by the coarse frequency and summed
- *     in blocks of 120 (10 a second: the station's tones and ticks, 100 Hz
+ *   - fine: the same samples (none collected again) mixed down by the
+ *     coarse frequency and summed in blocks of 120 (10 a second: the station's tones and ticks, 100 Hz
  *     and more from the carrier, are gone), then the mean phase step
- *     between blocks: the rest of the offset, to a few mHz over 10 s
+ *     between blocks: the rest of the offset, to a few mHz over 3.4 s
  *     (the ionosphere's Doppler moves HF carriers by about that much).
  *
  * The trim: REFV (radio.c) steers the 64.512 MHz TCXO, the reference of
  * the receiver's every oscillator: about 15 ppm over 0..0x1FF, but near
  * 0xFF about 0.017 ppm a step [HW, WWV 15 MHz, 2026-12-12: 0xFF to 0xE6
- * moved the carrier 6.37 Hz], the frequency going up with the trim. With
+ * moved the carrier 6.37 Hz], 0.014 ppm near 0x13A [HW, a GPS-disciplined
+ * 10 MHz, 2026-12-25], the frequency going up with the trim. With
  * the reference e high, the radio tunes e x f high and a carrier comes
  * e x f low: the error is -offset / f. The first step uses that slope;
  * the next ones the slope measured between the last two trims, if it is
- * believable. */
+ * believable. Where the measurements' scatter (Doppler, several ppb)
+ * sends the trim back to one it had, the one of the two that measured
+ * nearer is kept; when the rounds run out, the nearest of all. */
 #include <stdint.h>
 
 #define LOG_TAG "refcal"
@@ -59,20 +62,29 @@ struct refcal_state refcal = { .scan_at = -1, .station = -1 };
 #define PI 3.14159265f
 #define RATE 1200.0f                    /* IQ samples a second (fcal.c) */
 #define RING 16384                      /* 13.6 s of them */
-#define NFFT 1024                       /* bins of 1.17 Hz */
-#define COARSE_BLOCKS 4
+/* bins of 0.29 Hz, one block: 3.4 s. WWV's 100 Hz time code is a narrow
+ * line; in 1.17 Hz bins (1024) it stood 7..10 dB over the noise and the
+ * stations were refused, in 0.29 Hz bins 13..18 dB (WWV 15, 2026-12-25).
+ * More blocks of 1024 did not help: they smooth the noise, not raise the
+ * line over it. Nor did more blocks of 4096: on recorded WWV 15 one block
+ * passed 58 times of 74, two 53 of 67, three no more; the shack's local
+ * carriers never (2026-12-25). Each station tried costs this, and its
+ * fine measurement takes the same samples */
+#define NFFT 4096
+#define COARSE_BLOCKS 1
+#define COARSE_N (COARSE_BLOCKS * NFFT)
+#define CARRIER_BINS (4 * NFFT / 1024)  /* the carrier's own spread, left out of the noise */
 #define COARSE_HZ 400                   /* the carrier searched for within this */
-#define MARK_BINS 3                     /* a mark looked for this far round its place */
-#define FINE_N 12000                    /* 10 s */
+#define MARK_BINS 3                     /* a mark looked for this far round its place (0.9 Hz) */
 #define FINE_BLOCK 120                  /* 0.1 s */
 #define MIN_SNR_DB 15                   /* a carrier this far above the noise, or not used */
 #define PPM_A_STEP 0.017f               /* the trim's step near 0xFF, measured */
 #define ROUNDS 5
-#define SCAN_SETTLE_MS 1200             /* after tuning: the AGC, the S-meter */
-#define SCAN_READ_MS 800
-#define TUNE_SETTLE_MS 1000
+#define SCAN_SETTLE_MS 500              /* after tuning: the AGC, the S-meter */
+#define SCAN_READ_MS 300
+#define TUNE_SETTLE_MS 500
 #define TRIM_SETTLE_MS 1500             /* after a new trim: REFV's low-pass, the PLLs */
-#define IQ_SETTLE_MS 500                /* fcal.c's gain */
+#define IQ_SETTLE_MS 200                /* fcal.c's gain: on since the scan, it only follows */
 
 /* ------------------------------------------------------------ the samples */
 
@@ -237,6 +249,8 @@ static float median(float *a, int n)
 }
 
 /* the carrier: Hz from the tuned frequency, and its SNR in dB; -1 stopped */
+static uint32_t coarse_first;           /* the samples coarse() took, for fine() */
+
 static int coarse(float *hz, int *snr_db)
 {
     uint32_t first;
@@ -244,8 +258,9 @@ static int coarse(float *hz, int *snr_db)
     float best = -1.0f, sum = 0.0f;
     int n_sum = 0;
 
-    if (collect(COARSE_BLOCKS * NFFT, &first))
+    if (collect(COARSE_N, &first))
         return -1;
+    coarse_first = first;
     memset(power, 0, sizeof power);
     for (int b = 0; b < COARSE_BLOCKS; b++) {
         for (int i = 0; i < NFFT; i++) {
@@ -270,7 +285,7 @@ static int coarse(float *hz, int *snr_db)
         }
     }
     for (int k = -range; k <= range; k++) {
-        if (k < peak - 4 || k > peak + 4) {
+        if (k < peak - CARRIER_BINS || k > peak + CARRIER_BINS) {
             sum += power[(k + NFFT) % NFFT];
             n_sum++;
         }
@@ -287,7 +302,7 @@ static int coarse(float *hz, int *snr_db)
      * left out (fre is free now), which modulation moves less than the mean */
     int n_med = 0;
     for (int k = -range; k <= range; k++)
-        if (k < peak - 4 || k > peak + 4)
+        if (k < peak - CARRIER_BINS || k > peak + CARRIER_BINS)
             fre[n_med++] = power[(k + NFFT) % NFFT];
     float noise = median(fre, n_med);
     static const int line_hz[4] = { -200, -100, 100, 200 };
@@ -315,16 +330,15 @@ static int mark_ok(int st)
     return lo >= REFCAL_MARK_ONE_DB || hi >= REFCAL_MARK_ONE_DB;
 }
 
-/* the carrier's offset to a few mHz, from the coarse @f0; -1 stopped */
+/* the carrier's offset to a few mHz, from the coarse @f0, in the samples
+ * the last coarse() took (the ring holds them for 10 s more): no waiting */
 static int fine(float f0, float *hz)
 {
-    uint32_t first;
+    uint32_t first = coarse_first;
     float zr = 0.0f, zi = 0.0f, pr = 0.0f, pi = 0.0f, lr = 0.0f, li = 0.0f;
     float step = 2.0f * PI * f0 / RATE, ph = 0.0f;
 
-    if (collect(FINE_N, &first))
-        return -1;
-    for (int n = 0; n < FINE_N; n++) {
+    for (int n = 0; n < COARSE_N; n++) {
         uint32_t at = (first + (uint32_t)n) % RING;
         float c = cos_(ph), s = sin_(ph), x = ring_i[at], y = ring_q[at];
 
@@ -430,8 +444,8 @@ static int clamp_trim(int v)
 static int calibrate(int st, float f0)
 {
     float hz = (float)refcal_stations[st].hz, nominal = -hz * PPM_A_STEP * 1e-6f;   /* Hz a step */
-    float off, last_off = 0.0f;
-    int last_trim = -1, snr;
+    float off, last_off = 0.0f, best_off = 0.0f;
+    int last_trim = -1, best_trim = -1, snr;
 
     for (int r = 0; r < ROUNDS; r++) {
         int trim = radio_ref, next;
@@ -456,6 +470,10 @@ static int calibrate(int st, float f0)
         refcal.progress = 40 + (r + 1) * 12;
         changed();
         LOGI("round %d: trim %03x, offset %d mHz, %d ppb", r + 1, trim, refcal.off_mhz, refcal.err_ppb);
+        if (best_trim < 0 || (off < 0 ? -off : off) < (best_off < 0 ? -best_off : best_off)) {
+            best_trim = trim;
+            best_off = off;
+        }
         if (refcal.err_ppb < REFCAL_GOOD_PPB && refcal.err_ppb > -REFCAL_GOOD_PPB)
             return 0;
         if (last_trim >= 0 && last_trim != trim) {
@@ -467,6 +485,8 @@ static int calibrate(int st, float f0)
         next = clamp_trim(trim - (int)(off / slope + (off / slope < 0 ? -0.5f : 0.5f)));
         if (next == trim)
             return 0;                   /* as near as the trim's step goes */
+        if (next == last_trim)          /* back and forth: the nearer of the two */
+            break;
         last_trim = trim;
         last_off = off;
         radio_ref_trim(next);
@@ -475,7 +495,16 @@ static int calibrate(int st, float f0)
         if (wait_ms(TRIM_SETTLE_MS))
             return -1;
     }
-    return 0;                           /* the rounds used up: the best so far */
+    /* back and forth, or the rounds used up: the trim that measured nearest */
+    if (best_trim != radio_ref) {
+        radio_ref_trim(best_trim);
+        refcal.trim_new = radio_ref;
+        refcal.off_mhz = (int)(best_off * 1000.0f + (best_off < 0 ? -0.5f : 0.5f));
+        refcal.err_ppb = (int)(-best_off / hz * 1e9f);
+        changed();
+    }
+    LOGI("kept trim %03x, %d ppb", radio_ref, refcal.err_ppb);
+    return 0;
 }
 
 static void run(void)

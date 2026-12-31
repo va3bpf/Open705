@@ -11,7 +11,7 @@
  *      harmonics on 10 and 15 MHz, 1.7 ppm off, passed for WWV and pulled
  *      the trim 90 steps from the radio's factory 0x12E;
  *   3. its carrier's offset is measured (src/dsp/fcal.c sends the IQ;
- *      a spectrum finds the carrier, then its phase over 10 s gives the
+ *      a spectrum finds the carrier, then its phase over 3.4 s gives the
  *      offset to a few mHz), the trim changed by it, again, until the
  *      error is under REFCAL_GOOD_PPB or the trim's step is the limit;
  *   4. the trim is kept in SETTINGS.BIN (main.c loads it at the start).
@@ -30,11 +30,14 @@ struct refcal_station {
 #define REFCAL_STATIONS 9
 extern const struct refcal_station refcal_stations[REFCAL_STATIONS];
 
-#define REFCAL_GOOD_PPB 50              /* done when the error is under this */
+/* done when the error is under this: half the trim's step (14 ppb near
+ * 0x13A, against a GPS-disciplined 10 MHz, 2026-12-25). At 50 it stopped
+ * 42 ppb off, three steps short */
+#define REFCAL_GOOD_PPB 7
 #define REFCAL_MARK_DB 10               /* a station's mark: this far above the noise, */
-#define REFCAL_MARK_ONE_DB 16           /* or this, where one side is enough (CHU): a
-                                         * local carrier on 10 and 15 MHz showed 10 dB
-                                         * at +200 Hz (2026-12-12) */
+#define REFCAL_MARK_ONE_DB 19           /* or this, where one side is enough (CHU): the
+                                         * shack's local carrier showed up to 16 dB at
+                                         * +-200 Hz in 0.29 Hz bins (2026-12-25) */
 
 enum { REFCAL_IDLE, REFCAL_SCAN, REFCAL_MEASURE, REFCAL_DONE, REFCAL_FAILED, REFCAL_STOPPED };
 

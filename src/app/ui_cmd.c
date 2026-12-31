@@ -299,7 +299,7 @@ static int cmd_refcal(int argc, char **argv)
     } else if (argc && same_text(argv[0], "stop")) {
         refcal_stop();
     } else if (argc && same_text(argv[0], "meas")) {
-        refcal_measure();               /* about 15 s: "refcal" then shows it (the
+        refcal_measure();               /* about 4 s: "refcal" then shows it (the
                                            remote task must not wait: the watchdog) */
     } else if (argc) {
         return CMD_USAGE;
