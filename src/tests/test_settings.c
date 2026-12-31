@@ -185,7 +185,6 @@ static void test_layouts(void)
         CHECK_EQ((int)offsetof(struct settings, fdv_mode), 223);
         CHECK_EQ((int)offsetof(struct settings, vfo), 224);
         CHECK_EQ((int)offsetof(struct settings, vfo_hz), 232);
-        CHECK_EQ((int)sizeof(struct settings), 240);
         memset(old, 0x55, sizeof old);
         put_file("SETTINGS.BIN", 51, old, sizeof old, 1);
         restart();
@@ -195,6 +194,23 @@ static void test_layouts(void)
         CHECK_EQ(s.memo, 0);
         CHECK_EQ(s.split, 0);
         CHECK_EQ(s.vfo_hz[1], 0);
+    }
+
+    /* the layout before the digital modes' TS: 240 bytes, no padding at
+     * its end, so a file then leaves them 0 (each mode's default step) */
+    {
+        uint8_t old[240];
+        struct settings s;
+
+        CHECK_EQ((int)offsetof(struct settings, ts_digital), 240);
+        CHECK_EQ((int)sizeof(struct settings), 248);
+        memset(old, 0x55, sizeof old);
+        put_file("SETTINGS.BIN", 52, old, sizeof old, 1);
+        restart();
+        settings_load();
+        settings_get(&s);
+        for (int i = 0; i < 8; i++)
+            CHECK_EQ(s.ts_digital[i], 0);
     }
 }
 
