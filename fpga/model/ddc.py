@@ -7,8 +7,9 @@ fpga/rtl does it, and the tables the RTL reads.
 The chain, all at the ADC's clock (64.512 MHz) until the CIC's output:
   NCO      phase += inc each clock (32 bits); cos and sin from one table
            of 4096 18-bit values: cos at phase[31:20], sin at that - 1024
-  mixer    i = s * cos >>> 16, q = s * sin >>> 16 (18 bits): a tone of
-           amplitude A comes out at baseband with amplitude A
+  mixer    i = (s * cos + 2^15) >>> 16, q likewise (18 bits, rounded: a
+           floor left the I/Q a DC offset): a tone of amplitude A comes
+           out at baseband with amplitude A
   CIC      5 stages, decimate by 336 to 192 kHz; 60-bit registers (18 +
            5 log2 336 = 59.98); out = bits 58..35 (24 bits): gain
            336^5 / 2^35 = 124.2
@@ -118,8 +119,8 @@ def mix(s, inc, phase0=0):
     a = np.array([int(p) >> 20 for p in ph])
     t = cos_table()
     c, sn = t[a], t[(a - 1024) % 4096]
-    i = np.array([int(x) * int(y) >> 16 for x, y in zip(s, c)], dtype=object)
-    q = np.array([int(x) * int(y) >> 16 for x, y in zip(s, sn)], dtype=object)
+    i = np.array([(int(x) * int(y) + (1 << 15)) >> 16 for x, y in zip(s, c)], dtype=object)
+    q = np.array([(int(x) * int(y) + (1 << 15)) >> 16 for x, y in zip(s, sn)], dtype=object)
     return i, q
 
 

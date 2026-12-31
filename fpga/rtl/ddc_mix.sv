@@ -4,9 +4,17 @@
 // values, cos(2 pi a / 4096) * (2^17 - 1) (nco_cos.hex, made by ddc.py),
 // gives both: cos at the phase's top 12 bits, sin a quarter turn back:
 // sin(x) = cos(x - 90 degrees).
-//   i = s * cos >>> 16,  q = s * sin >>> 16
+//   i = (s * cos + 2^15) >>> 16,  q = (s * sin + 2^15) >>> 16
 // A tone of amplitude A comes out at baseband with amplitude A (the 2 of
 // 2 cos x cos y = cos(x - y) + ... is the >>> 16 instead of 17).
+//
+// Rounded, not cut: cutting the 16 bits off is a floor, -0.5 LSB on
+// average in both i and q, which the CIC and the FIR raise to a steady
+// -79 LSB in the 48 kHz I/Q. That is a carrier on the tuned frequency
+// itself, 2 dB over the noise in FM's 15 kHz: an empty channel sounded
+// like a weak station at FM's threshold, its clicks a "static rain"
+// stock's FPGA does not have [HW, 2026-12-31: I/Q -79 / -79 LSB mean,
+// 109 rms; FM noise kurtosis 6.8, 16 clicks a second; stock 3.0, 0.2].
 //
 // I + jQ = s e^(+j phase): a station above the tuned frequency comes out at
 // a negative frequency, the mirrored spectrum stock's FPGA sends
@@ -32,7 +40,7 @@ module ddc_mix (
     logic signed [17:0] c = '0, sn = '0;
     logic signed [15:0] s1 = '0;
     /* verilator lint_off UNUSEDSIGNAL */
-    logic signed [33:0] pi = '0, pq = '0;       // the low 16 bits dropped
+    logic signed [33:0] pi = '0, pq = '0;       // the low 16 bits dropped, rounded
     /* verilator lint_on UNUSEDSIGNAL */
 
     assign a = phase[31:20];
@@ -42,8 +50,8 @@ module ddc_mix (
         c  <= cos_rom[a];
         sn <= cos_rom[a - 12'd1024];
         s1 <= s;
-        pi <= s1 * c;
-        pq <= s1 * sn;
+        pi <= s1 * c + 34'sd32768;      // + half the bits dropped: rounded
+        pq <= s1 * sn + 34'sd32768;
     end
 
     assign i = pi[33:16];
