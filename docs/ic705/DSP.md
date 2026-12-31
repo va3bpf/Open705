@@ -1841,6 +1841,30 @@ receives and transmits on the ARM (`src/modes`, run by
   ARM's frequency (DCR_PLAY words tagged 2, full scale 4000 Hz, one every
   2 frames) interpolated to 48 kHz for `tx.c`'s FM.
 
+The microphone's samples go through an automatic level before they
+leave (`armlink.c` al_run), as stock's D-STAR has one: stock has no menu
+item for it, MIC GAIN is its only setting. Measured on stock [HW,
+2026-12-31, D-STAR from the USB audio at MIC GAIN 50 %, decoded on the
+PC]: speech 30 dB apart came out 12 dB apart; band-limited noise stepped
+by 34 dB came out 8 dB apart, both edges settled in 80-100 ms, with no
+overshoot and no slow recovery: a fast compressor, not a slow AGC. Ours:
+the power followed 5 ms up and 20 ms down, the gain (Ref / rms)^(3/4) at
+most +14 dB, soft clipping over -6 dBFS. The same speech then decodes
+within 0.5 dB of stock's at 0, -10 and -20 dB (1.5 dB louder at -30).
+
+The ARM writes the transmitter's frequency into `play_tx.c`'s ring 20 ms
+ahead of the DMA. The vocoders' encoding (10 to 50 ms a frame at times)
+used to run in the task that writes it; it took the writer to within
+2 ms of the DMA, the writer was reset, and each reset moved the symbols
+by 0.2 to 0.5 symbol: the receiver lost 0.2 to 0.4 s of speech two or
+three times an over (stock, measured the same way, had none). The
+encoding now has a task of its own under the writer's (`modes/dv_enc.c`,
+`voc_cmd.c` venc), the dsp task that brings the samples is over both,
+and each 5 ms of samples wakes the writer: no resets, no lost speech,
+and no more delay than before [HW, 2026-12-31: D-STAR, DMR, P25, NXDN
+4800 and 9600 decoded on the PC with no frame lost; YSF and M17 with no
+reset].
+
 The rates are the ARM's choice, the word `73 rr mm tt` (48000 / k each):
 `73020602` for every mode. 24 kHz is whole samples a symbol in all of
 them (5 at 4800 symbols/s, 10 at 2400), 8 kHz the vocoders' rate.

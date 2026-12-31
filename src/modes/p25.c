@@ -25,6 +25,7 @@
  * (an LDU1 is followed by one), then a TDU. */
 #include <string.h>
 #include "modes.h"
+#include "dv_enc.h"
 #include "p25.h"
 #include "p25_demod.h"
 #include "p25_frame.h"
@@ -207,10 +208,9 @@ static int tdu;                 /* unit_d is the TDU */
 static uint8_t ldu_imbe[9][18];
 static int ldu_have;            /* frames of the LDU being sent in ldu_imbe */
 static uint8_t silence[18];
-static int16_t pcm[IMBE_N];
-static int nin;
 static uint8_t queue[QN][18];
 static int q_rd, q_n;
+static struct dv_enc dve;       /* the encoder, in another task (dv_enc.h) */
 
 static void ldu_make(void)
 {
@@ -230,7 +230,7 @@ static int next_dibit(void)
             done = 1;
             return -1;
         }
-        if (ending && ldu_n >= 0 && (ldu_n & 1) && !q_n) {
+        if (ending && ldu_n >= 0 && (ldu_n & 1) && !q_n && !dv_enc_waiting(&dve)) {
             unit_len = p25_tx_tdu(unit_d, TX_NAC, TX_STATUS);   /* an LDU2 over, nothing queued: the end */
             tdu = 1;
         } else {
@@ -271,6 +271,30 @@ static float next_symbol(void)
     return d < 0 ? 0.0f : level[d];
 }
 
+/* the encoder's part, in the encoder task (dv_enc.h): a frame of audio
+ * in, 1 with its bits in out */
+static int frame_enc(const int16_t *in, uint8_t *out)
+{
+    uint8_t u[88];
+
+    if (!imbe_enc_frame(&enc, in, u))
+        return 0;
+    imbe_encode_frame(u, out);
+    return 1;
+}
+
+/* the frames the encoder has done, into the queue */
+static void take_frames(void)
+{
+    uint8_t f[18];
+
+    while (dv_enc_get(&dve, f, 18))
+        if (q_n < QN) {
+            memcpy(queue[(q_rd + q_n) % QN], f, 18);
+            q_n++;
+        }
+}
+
 static void p25_tx_start(void)
 {
     struct settings s;
@@ -294,7 +318,7 @@ static void p25_tx_start(void)
         ;
     imbe_encode_frame(u, silence);
     imbe_enc_init(&enc);
-    nin = 0;
+    dv_enc_reset(&dve, frame_enc);
     q_rd = q_n = 0;
     unit_len = p25_tx_hdu(unit_d, TX_NAC, &tx_es, 0, TX_TGID, TX_STATUS);
     unit_i = 0;
@@ -308,21 +332,6 @@ static void p25_tx_stop(void)
     ending = 1;
 }
 
-/* a sample of the audio into the encoder; its frames into the queue */
-static void encode(int16_t mic)
-{
-    pcm[nin++] = mic;
-    if (nin == IMBE_N) {
-        uint8_t u[88];
-
-        nin = 0;
-        if (imbe_enc_frame(&enc, pcm, u) && q_n < QN) {
-            imbe_encode_frame(u, queue[(q_rd + q_n) % QN]);
-            q_n++;
-        }
-    }
-}
-
 static int p25_tx_sample(int16_t mic, int16_t out[LINK_TX_PER])
 {
     int a = mic < 0 ? -mic : mic;
@@ -330,7 +339,8 @@ static int p25_tx_sample(int16_t mic, int16_t out[LINK_TX_PER])
     if (a > p25_stats.tx_peak)
         p25_stats.tx_peak = a;
     if (!ending)                        /* the audio after the end: not sent */
-        encode(mic);
+        dv_enc_put(&dve, mic);
+    take_frames();
     for (int i = 0; i < LINK_TX_PER; i++) {
         float hz = txmod_sample(&mod, next_symbol);
         int d = (int)(hz * (32767.0f / LINK_DEV_FULL));

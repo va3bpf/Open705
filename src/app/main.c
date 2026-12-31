@@ -465,7 +465,7 @@ int main(void)
     input_start();                      /* before the tasks: it reads the EEPROM */
     xTaskCreate(gui_task, "gui", 8192, 0, 2, 0);
     xTaskCreate(power_task, "power", 512, 0, 3, 0);
-    xTaskCreate(dsp_task, "dsp", 1024, 0, 1, 0);
+    xTaskCreate(dsp_task, "dsp", 1024, 0, 2, 0);   /* over the vocoders' encoder task (voc_cmd.c) */
     voc_start();                        /* the vocoders' task (voc_cmd.c) */
     refcal_init();                      /* the reference's calibration (refcal.c) */
     remote_task_extend(ui_commands, ui_n_commands, card_ready);

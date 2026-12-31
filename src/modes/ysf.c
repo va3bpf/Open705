@@ -26,6 +26,7 @@
  * silence, then the terminator (TC). */
 #include <string.h>
 #include "modes.h"
+#include "dv_enc.h"
 #include "ysf.h"
 #include "p25_demod.h"
 #include "ysf_core.h"
@@ -213,10 +214,9 @@ static int tc;                  /* frame_d is the TC */
 static uint8_t voice9[5][9];    /* the V/D frame's voice */
 static int have;                /* frames of it in voice9 */
 static uint8_t silence[9];      /* our encoder's silent frame */
-static int16_t pcm[AMBE_N];
-static int nin;
 static uint8_t queue[QN][9];
 static int q_rd, q_n;
+static struct dv_enc dve;       /* the encoder, in another task (dv_enc.h) */
 
 /* V/D mode 2 frame being sent: its voice frame j's first dibit (the
  * frame's 5 blocks of 72 dibits after sync and FICH: 20 of the DCH, then
@@ -242,7 +242,7 @@ static int next_dibit(void)
         done = 1;
         return -1;
     }
-    if (ending && frame_n >= 0 && frame_i == YSF_FRAME_DIBITS && !q_n) {
+    if (ending && frame_n >= 0 && frame_i == YSF_FRAME_DIBITS && !q_n && !dv_enc_waiting(&dve)) {
         ysf_tx_hc_tc(&fich, YSF_FI_TC, TX_DST, TX_SRC, frame_d);   /* nothing queued: the end */
         tc = 1;
         frame_i = 0;
@@ -290,6 +290,25 @@ static float next_symbol(void)
     return d < 0 ? 0.0f : level[d];
 }
 
+/* the encoder's part, in the encoder task (dv_enc.h): a frame of audio
+ * in, 1 with its bits in out */
+static int frame_enc(const int16_t *in, uint8_t *out)
+{
+    return ambe_enc_frame(&enc, in, out);
+}
+
+/* the frames the encoder has done, into the queue */
+static void take_frames(void)
+{
+    uint8_t f[9];
+
+    while (dv_enc_get(&dve, f, 9))
+        if (q_n < QN) {
+            memcpy(queue[(q_rd + q_n) % QN], f, 9);
+            q_n++;
+        }
+}
+
 static void ysf_tx_start(void)
 {
     struct settings s;
@@ -312,7 +331,7 @@ static void ysf_tx_start(void)
     for (int i = 0; i <= AMBE_ENC_DELAY; i++)   /* a silent frame, for underruns */
         ambe_enc_frame(&enc, zero, silence);
     ambe_enc_init(&enc);
-    nin = 0;
+    dv_enc_reset(&dve, frame_enc);
     q_rd = q_n = 0;
     ysf_tx_preamble(frame_d, TX_LEAD);
     frame_i = 0;
@@ -327,21 +346,6 @@ static void ysf_tx_stop(void)
     ending = 1;
 }
 
-/* a sample of the audio into the encoder; its frames into the queue */
-static void encode(int16_t mic)
-{
-    pcm[nin++] = mic;
-    if (nin == AMBE_N) {
-        uint8_t f[9];
-
-        nin = 0;
-        if (ambe_enc_frame(&enc, pcm, f) && q_n < QN) {
-            memcpy(queue[(q_rd + q_n) % QN], f, 9);
-            q_n++;
-        }
-    }
-}
-
 static int ysf_tx_sample(int16_t mic, int16_t out[LINK_TX_PER])
 {
     int a = mic < 0 ? -mic : mic;
@@ -349,7 +353,8 @@ static int ysf_tx_sample(int16_t mic, int16_t out[LINK_TX_PER])
     if (a > ysf_stats.tx_peak)
         ysf_stats.tx_peak = a;
     if (!ending)                        /* the audio after the end: not sent */
-        encode(mic);
+        dv_enc_put(&dve, mic);
+    take_frames();
     for (int i = 0; i < LINK_TX_PER; i++) {
         float hz = txmod_sample(&mod, next_symbol);
         int d = (int)(hz * (32767.0f / LINK_DEV_FULL));

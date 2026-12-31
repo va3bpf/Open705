@@ -25,6 +25,7 @@
  * queued sent, then the end pattern. */
 #include <string.h>
 #include "modes.h"
+#include "dv_enc.h"
 #include "dstar.h"
 #include "dstar_core.h"
 #include "dstar_demod.h"
@@ -201,10 +202,9 @@ static uint32_t frames;         /* voice frames begun (the slow data's count) */
 static int ending, done;        /* tx_stop() asked; the end pattern sent */
 static int end;                 /* bits is the end pattern */
 static uint8_t silence[9];      /* D-STAR's silence frame (the encoder's) */
-static int16_t pcm[AMBE_N];
-static int nin;
 static uint8_t queue[QN][9];
 static int q_rd, q_n;
+static struct dv_enc dve;       /* the encoder, in another task (dv_enc.h) */
 
 /* the next voice frame's 96 bits: its AMBE (queued, or silence) and slow data */
 static void voice_frame(void)
@@ -237,7 +237,7 @@ static float next_bit(void)
             done = 1;
             return 0.0f;
         }
-        if (ending && !q_n) {           /* nothing queued: the end */
+        if (ending && !q_n && !dv_enc_waiting(&dve)) {           /* nothing queued: the end */
             memcpy(bits, dstar_end_pattern, DSTAR_END_BITS);
             bit_n = DSTAR_END_BITS;
             bit_i = 0;
@@ -247,6 +247,25 @@ static float next_bit(void)
         }
     }
     return bits[bit_i++] ? 1.0f : -1.0f;
+}
+
+/* the encoder's part, in the encoder task (dv_enc.h): a frame of audio
+ * in, 1 with its bits in out */
+static int frame_enc(const int16_t *in, uint8_t *out)
+{
+    return ambe_enc_frame(&enc, in, out);
+}
+
+/* the frames the encoder has done, into the queue */
+static void take_frames(void)
+{
+    uint8_t f[9];
+
+    while (dv_enc_get(&dve, f, 9))
+        if (q_n < QN) {
+            memcpy(queue[(q_rd + q_n) % QN], f, 9);
+            q_n++;
+        }
 }
 
 static void dstar_tx_start(void)
@@ -260,7 +279,7 @@ static void dstar_tx_start(void)
     for (int i = 0; i <= AMBE_ENC_DELAY; i++)   /* the silence frame, for underruns */
         ambe_enc_frame(&enc, zero, silence);
     ambe_enc_init_dstar(&enc);
-    nin = 0;
+    dv_enc_reset(&dve, frame_enc);
     q_rd = q_n = 0;
     {
         struct settings s;              /* who we are: SET > My Station (MY1, MY2) */
@@ -285,21 +304,6 @@ static void dstar_tx_stop(void)
     ending = 1;
 }
 
-/* a sample of the audio into the encoder; its frames into the queue */
-static void encode(int16_t mic)
-{
-    pcm[nin++] = mic;
-    if (nin == AMBE_N) {
-        uint8_t f[9];
-
-        nin = 0;
-        if (ambe_enc_frame(&enc, pcm, f) && q_n < QN) {
-            memcpy(queue[(q_rd + q_n) % QN], f, 9);
-            q_n++;
-        }
-    }
-}
-
 static int dstar_tx_sample(int16_t mic, int16_t out[LINK_TX_PER])
 {
     int a = mic < 0 ? -mic : mic;
@@ -307,7 +311,8 @@ static int dstar_tx_sample(int16_t mic, int16_t out[LINK_TX_PER])
     if (a > dstar_stats.tx_peak)
         dstar_stats.tx_peak = a;
     if (!ending)                        /* the audio after the end: not sent */
-        encode(mic);
+        dv_enc_put(&dve, mic);
+    take_frames();
     for (int i = 0; i < LINK_TX_PER; i++) {
         float hz = txmod_sample(&mod, next_bit);
         int d = (int)(hz * (32767.0f / LINK_DEV_FULL));

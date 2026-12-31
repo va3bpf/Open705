@@ -58,6 +58,7 @@
 #include "c2dec.h"
 #include "voc_bench.h"
 #include "voc_up6.h"
+#include "dv_enc.h"
 #include "play_tx.h"
 #include "dsp.h"
 #include "voc_cmd.h"
@@ -77,7 +78,7 @@
 #define QUEUE_LEN   32                  /* jobs waiting: 0.6 s of frames */
 #define RX_KEEP     1500                /* frames kept: 30 s */
 
-enum { JOB_FRAME, JOB_BENCH, JOB_CLEAR, JOB_TEST };
+enum { JOB_FRAME, JOB_BENCH, JOB_CLEAR, JOB_TEST, JOB_WAKE };
 
 #define FRAME_MAX   18                  /* bytes: IMBE's */
 #define PCM_N       160                 /* samples a frame, every codec's */
@@ -123,10 +124,13 @@ struct link_ring {
     volatile uint32_t wr, rd;
 };
 static struct link_ring ring_rx, ring_mic;
+#define MIC_WAKE 40                     /* audio samples (8 kHz): 5 ms */
 static struct {
     uint32_t rx, mic, lost;             /* samples in; lost: a ring was full */
     uint32_t rx_busy, rx_max, tx_busy, tx_max;  /* ticks: a batch's time, the total and the most */
     uint32_t tx_out;                    /* frequency samples sent */
+    uint32_t enc_busy, enc_max;         /* ticks: the encoder task's, the total and its longest run */
+    uint32_t mic_gap;                   /* ticks: the longest wait between two audio samples (under 100 ms) */
     const char *mode;
 } link;
 static const struct dv_mode *link_mode; /* the mode now on, 0 none */
@@ -148,10 +152,26 @@ static void link_sample(int tag, int16_t s)
     r->x[r->wr & (LINK_RING - 1)] = s;
     __asm__ volatile("" ::: "memory");  /* the sample before the index */
     r->wr++;
-    if (tag == SCOPE_TAG_RX)
+    if (tag == SCOPE_TAG_RX) {
         link.rx++;
-    else
-        link.mic++;
+        return;
+    }
+    {
+        static uint32_t last;
+        uint32_t now = ticks(), d = now - last;
+
+        last = now;
+        if (d > link.mic_gap && d < 100 * TICKS_PER_MS)
+            link.mic_gap = d;
+    }
+    if (++link.mic % MIC_WAKE == 0 && voc_queue) {
+        /* this task at once, not at its next 5 ms look: the dsp task
+         * brings the samples every 10 ms, and both waits together came
+         * near the play ring's margin (play_tx.c AHEAD) */
+        static const struct job wake = { JOB_WAKE, 0, 0, { 0 } };
+
+        xQueueSend(voc_queue, &wake, 0);
+    }
 }
 
 /* the mode for the radio's */
@@ -168,6 +188,48 @@ static const struct dv_mode *mode_of(int m)
     case RADIO_FDV: return &dv_fdv;
     default: return 0;
     }
+}
+
+/* ---- the transmitters' vocoder encoding (modes/dv_enc.h): a task of its
+ * own, under this one, so that encoding a frame (10 to 50 ms at times)
+ * never holds up the transmitter's samples ---- */
+#define VENC_STACK 8192                 /* words */
+static TaskHandle_t venc_handle;
+
+static void venc_wake(void)
+{
+    xTaskNotifyGive(venc_handle);
+}
+
+static void venc_task(void *arg)
+{
+    (void)arg;
+    portTASK_USES_FLOATING_POINT();
+    for (;;) {
+        struct dv_enc *e;
+
+        uint32_t t0;
+
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20));
+        dv_enc_busy = 1;
+        e = dv_enc_now;
+        t0 = ticks();
+        if (e)
+            dv_enc_work(e);
+        t0 = ticks() - t0;
+        link.enc_busy += t0;
+        if (t0 > link.enc_max)
+            link.enc_max = t0;
+        dv_enc_busy = 0;
+    }
+}
+
+/* before a mode's tx_start() sets its encoder up again: the encoder task
+ * out of the last frame (it runs only when this task waits) */
+static void venc_idle(void)
+{
+    for (int i = 0; i < 100 && dv_enc_busy; i++)
+        vTaskDelay(pdMS_TO_TICKS(1));
 }
 
 /* this task: the samples come in */
@@ -217,6 +279,8 @@ static void link_run(void)
             transmitting = 1;
             tx_stopping = tx_sent = 0;
             radio_tx_hold = 1;          /* the transmitter on until the terminator is out */
+            link.mic_gap = 0;
+            venc_idle();
             m->tx_start();
             play_audio_start();
         }
@@ -438,7 +502,12 @@ static void frame_in(int codec, const uint8_t *b, int n)
 void voc_start(void)
 {
     voc_queue = xQueueCreate(QUEUE_LEN, sizeof(struct job));
-    xTaskCreate(voc_task, "voc", VOC_STACK, 0, 1, &voc_handle);
+    /* the GUI's equal, so the transmitter's samples go out on time; the
+     * encoder the dsp task's equal (at the idle task's priority it got too
+     * little: 101 underruns in 394 frames [HW]) */
+    xTaskCreate(voc_task, "voc", VOC_STACK, 0, 2, &voc_handle);
+    xTaskCreate(venc_task, "venc", VENC_STACK, 0, 1, &venc_handle);
+    dv_encode_soon = venc_wake;
     call_rx_frame = frame_in;
     dv_voice = voice_in;
     dv_pcm = pcm_in;
@@ -545,6 +614,10 @@ static int cmd_link(int argc, char **argv)
         link.rx ? us((uint32_t)((uint64_t)link.rx_busy * (link_mode == &dv_fdv ? 8000 : LINK_RATE) / link.rx)) : 0,
         us(link.rx_max),
         link.mic ? us((uint32_t)((uint64_t)link.tx_busy * LINK_AUDIO_RATE / link.mic)) : 0, us(link.tx_max));
+    say("audio samples at most %lu us apart\n", us(link.mic_gap));
+    say("encoder task %lu us a second of audio (longest %lu us), frames lost %lu\n",
+        link.mic ? us((uint32_t)((uint64_t)link.enc_busy * LINK_AUDIO_RATE / link.mic)) : 0, us(link.enc_max),
+        dv_enc_now ? (unsigned long)dv_enc_now->dropped : 0ul);
     say("M17: syncs %lu, LSFs %lu, stream frames %lu (%lu bad), calls %lu; tx %lu starts, %lu frames, "
         "%lu underruns, audio peak %d\n",
         (unsigned long)m17_stats.syncs, (unsigned long)m17_stats.lsfs, (unsigned long)m17_stats.streams,
@@ -610,6 +683,9 @@ static int cmd_play(int argc, char **argv)
     say("play %s: %lu samples, %lu overs, %lu writer resets, %lu DMA restarts\n", play ? "on" : "off",
         (unsigned long)play_stats.samples, (unsigned long)play_stats.overs,
         (unsigned long)play_stats.resets, (unsigned long)play_stats.restarts);
+    say("  resets: %lu too close, %lu too far; this over %d..%d words ahead (96 a ms)\n",
+        (unsigned long)play_stats.low, (unsigned long)play_stats.high,
+        play_stats.ahead_min, play_stats.ahead_max);
     return CMD_OK;
 }
 
