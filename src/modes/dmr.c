@@ -30,6 +30,7 @@
  * terminator with LC. */
 #include <string.h>
 #include "modes.h"
+#include "dv_enc.h"
 #include "dmr.h"
 #include "dmr_demod.h"
 #include "dmr_l2.h"
@@ -251,10 +252,9 @@ static int ending, done;        /* tx_stop() asked; the terminator sent */
 static int term;                /* the burst is the terminator */
 static uint8_t lc[9], frags[4][4], silence[9];
 static ambe_encoder enc;
-static int16_t pcm[AMBE_N];
-static int nin;
 static uint8_t queue[QN][9];
 static int q_rd, q_n;
+static struct dv_enc dve;       /* the encoder, in another task (dv_enc.h) */
 
 static void queue_next(uint8_t *out)
 {
@@ -276,7 +276,7 @@ static void make_burst(void)
         done = 1;
         return;
     }
-    if (ending && seq >= VOICE_HEADERS && (seq - VOICE_HEADERS) % 6 == 0 && !q_n) {
+    if (ending && seq >= VOICE_HEADERS && (seq - VOICE_HEADERS) % 6 == 0 && !q_n && !dv_enc_waiting(&dve)) {
         uint8_t full[12];               /* a superframe over, nothing queued: the end */
 
         dmr_full_lc_make(lc, DMR_MASK_TERMINATOR_LC, full);
@@ -329,6 +329,25 @@ static float next_symbol(void)
     return level[(burst[k >> 2] >> (6 - 2 * (k & 3))) & 3];
 }
 
+/* the encoder's part, in the encoder task (dv_enc.h): a frame of audio
+ * in, 1 with its bits in out */
+static int frame_enc(const int16_t *in, uint8_t *out)
+{
+    return ambe_enc_frame(&enc, in, out);
+}
+
+/* the frames the encoder has done, into the queue */
+static void take_frames(void)
+{
+    uint8_t f[9];
+
+    while (dv_enc_get(&dve, f, 9))
+        if (q_n < QN) {
+            memcpy(queue[(q_rd + q_n) % QN], f, 9);
+            q_n++;
+        }
+}
+
 static void dmr_tx_start(void)
 {
     struct settings s;
@@ -345,7 +364,7 @@ static void dmr_tx_start(void)
     for (int i = 0; i <= AMBE_ENC_DELAY; i++)   /* a silent frame, for underruns */
         ambe_enc_frame(&enc, zero, silence);
     ambe_enc_init(&enc);
-    nin = 0;
+    dv_enc_reset(&dve, frame_enc);
     q_rd = q_n = 0;
     seq = 0;
     sym_i = 0;
@@ -359,21 +378,6 @@ static void dmr_tx_stop(void)
     ending = 1;
 }
 
-/* a sample of the audio into the encoder; its frames into the queue */
-static void encode(int16_t mic)
-{
-    pcm[nin++] = mic;
-    if (nin == AMBE_N) {
-        uint8_t f[9];
-
-        nin = 0;
-        if (ambe_enc_frame(&enc, pcm, f) && q_n < QN) {
-            memcpy(queue[(q_rd + q_n) % QN], f, 9);
-            q_n++;
-        }
-    }
-}
-
 static int dmr_tx_sample(int16_t mic, int16_t out[LINK_TX_PER])
 {
     int a = mic < 0 ? -mic : mic;
@@ -381,7 +385,8 @@ static int dmr_tx_sample(int16_t mic, int16_t out[LINK_TX_PER])
     if (a > dmr_stats.tx_peak)
         dmr_stats.tx_peak = a;
     if (!ending)                        /* the audio after the end: not sent */
-        encode(mic);
+        dv_enc_put(&dve, mic);
+    take_frames();
     for (int i = 0; i < LINK_TX_PER; i++) {
         float hz = txmod_sample(&mod, next_symbol);
         int d = (int)(hz * (32767.0f / LINK_DEV_FULL));

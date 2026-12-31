@@ -10,6 +10,8 @@ struct play_stats {
     uint32_t halves, restarts;          /* halves sent; restarts after a stall */
     uint32_t samples, resets;           /* sound: samples put; the writer set again */
     uint32_t overs;                     /* sound after a gap: placed AHEAD again */
+    uint32_t low, high;                 /* of the resets: too close to the DMA, too far */
+    int ahead_min, ahead_max;           /* words ahead at the puts, this over */
     uint32_t ssisr, chstat, crsa;       /* the registers at the last poll */
 };
 extern struct play_stats play_stats;

@@ -32,6 +32,7 @@
 #include "m17_core.h"
 #include "m17_demod.h"
 #include "c2enc.h"
+#include "dv_enc.h"
 #include "txmod.h"
 #include "call_rx.h"
 #include "settings.h"
@@ -222,11 +223,10 @@ static int kind;                /* what nxt is: 0 preamble, 1 LSF, 2 stream, 3 t
                                    last stream frame, 4 the EoT; 5 nothing more */
 static int ending, done;        /* tx_stop() asked; the EoT sent */
 static uint16_t fn;             /* the next stream frame's number */
-static float pcm[C2ENC_N];      /* the subframe being filled */
-static int nin, half, frame_due;
 static struct c2enc enc;
 static uint8_t queue[QN][8];
 static int q_rd, q_n;
+static struct dv_enc dve;       /* the encoder, in another task (dv_enc.h) */
 
 static void queue_next(uint8_t *out)
 {
@@ -262,7 +262,7 @@ static void make_next(void)
     } else if (kind == 4) {
         kind = 5;
     } else {
-        int last = ending && q_n <= 2;  /* this frame empties the queue */
+        int last = ending && q_n <= 2 && !dv_enc_waiting(&dve);    /* this frame empties the queue */
 
         queue_next(data);
         queue_next(data + 8);
@@ -292,6 +292,30 @@ static float next_symbol(void)
     return level[cur[pos++] & 3];
 }
 
+/* the encoder's part, in the encoder task (dv_enc.h): a frame of audio
+ * in, 1 with its bits in out */
+static int frame_enc(const int16_t *in, uint8_t *out)
+{
+    float x[C2ENC_N];
+
+    for (int h = 0; h < 2; h++) {       /* the two 10 ms halves, then the bits */
+        for (int i = 0; i < C2ENC_N; i++)
+            x[i] = (float)in[h * C2ENC_N + i] * PCM_SCALE;
+        c2enc_sub(&enc, x, h);
+    }
+    c2enc_frame(&enc, out);
+    return 1;
+}
+
+/* the frames the encoder has done, into the queue */
+static void take_frames(void)
+{
+    uint8_t f[8];
+
+    while (dv_enc_get(&dve, f, 8))
+        queue_put(f);
+}
+
 static void m17_tx_start(void)
 {
     txmod_rrc(&mod, M17_RATE, 4800, 0.5f, 800.0f);
@@ -306,8 +330,8 @@ static void m17_tx_start(void)
     kind = 0;
     fn = 0;
     ending = done = 0;
-    nin = half = frame_due = 0;
     c2enc_init(&enc);
+    dv_enc_reset(&dve, frame_enc);
     q_rd = q_n = 0;
     c2enc_silence(queue[0]);            /* 40 ms of slack */
     queue_put(queue[0]);
@@ -321,26 +345,6 @@ static void m17_tx_stop(void)
     ending = 1;
 }
 
-/* a sample of the audio into the encoder; its frames into the queue */
-static void encode(int16_t mic)
-{
-    if (frame_due) {                    /* the bits, a sample after the analysis */
-        uint8_t f[8];
-
-        frame_due = 0;
-        c2enc_frame(&enc, f);
-        queue_put(f);
-    }
-    pcm[nin++] = (float)mic * PCM_SCALE;
-    if (nin == C2ENC_N) {
-        nin = 0;
-        c2enc_sub(&enc, pcm, half);
-        if (half)
-            frame_due = 1;
-        half ^= 1;
-    }
-}
-
 static int m17_tx_sample(int16_t mic, int16_t out[LINK_TX_PER])
 {
     int a = mic < 0 ? -mic : mic;
@@ -348,7 +352,8 @@ static int m17_tx_sample(int16_t mic, int16_t out[LINK_TX_PER])
     if (a > m17_stats.tx_peak)
         m17_stats.tx_peak = a;
     if (!ending)                        /* the audio after the end: not sent */
-        encode(mic);
+        dv_enc_put(&dve, mic);
+    take_frames();
     for (int i = 0; i < LINK_TX_PER; i++) {
         float hz = txmod_sample(&mod, next_symbol);
         int d = (int)(hz * (32767.0f / LINK_DEV_FULL));

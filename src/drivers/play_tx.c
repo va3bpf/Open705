@@ -161,9 +161,21 @@ static int put(const int16_t *s, int n, int step, uint32_t tag)
     if (now - last > NEW_OVER_MS * TICKS_PER_MS) {
         wr = ((uint32_t)d + AHEAD) & (RING - 1) & ~1u;
         play_stats.overs++;
-    } else if (ahead < AHEAD_MIN || ahead > AHEAD_MAX) {
-        wr = ((uint32_t)d + AHEAD) & (RING - 1) & ~1u;
-        play_stats.resets++;
+        play_stats.ahead_min = 1 << 30;
+        play_stats.ahead_max = 0;
+    } else {
+        if ((int)ahead < play_stats.ahead_min)
+            play_stats.ahead_min = (int)ahead;
+        if ((int)ahead > play_stats.ahead_max)
+            play_stats.ahead_max = (int)ahead;
+        if (ahead < AHEAD_MIN || ahead > AHEAD_MAX) {
+            if (ahead < AHEAD_MIN)
+                play_stats.low++;
+            else
+                play_stats.high++;
+            wr = ((uint32_t)d + AHEAD) & (RING - 1) & ~1u;
+            play_stats.resets++;
+        }
     }
     w0 = wr;
     for (int i = 0; i < n; i++) {
