@@ -1152,11 +1152,12 @@ int radio_set(uint32_t shown, int mode)
 {
     uint32_t hz = radio_rx_hz(shown);
     int band = band_of(hz);
+    int fresh = mode != radio.mode || band != radio.band || !radio.rx;
 
     if (!radio_mode_ok(mode, hz))
         return -1;
     front_end(band, hz);
-    if (mode != radio.mode || band != radio.band || !radio.rx)
+    if (fresh)
         mode_words(mode, band);
     radio.band = band;
     radio.mode = mode;
@@ -1165,8 +1166,15 @@ int radio_set(uint32_t shown, int mode)
     cmd(0x13000000 | (hz / 100 & 0xFFFFFF));    /* in 100 Hz; the rest: the sub-CPU */
     scope_window(hz);                           /* 12, after 13 as stock */
     radio_rf_gain(radio.rf_gain);               /* 23, with the mode's AGC */
-    cmd(audio_word(1));
-    radio.squelch_open = 1;                     /* squelch() closes it again if it must */
+    /* the audio opened after a new mode or band (squelch() closes it again
+     * if it must); a step on the dial leaves the squelch as it was: opened
+     * on every step, a closed squelch let 20..40 ms of FM noise out each
+     * time, up to -18 dBFS on the USB audio, a crackle while tuning [HW,
+     * 2026-12-31]. Stock sends only 13 for a step (DSP.md). */
+    if (fresh) {
+        cmd(audio_word(1));
+        radio.squelch_open = 1;
+    }
     radio.rx = 1;
     radio.hz = shown;
     sub_hz = hz;
