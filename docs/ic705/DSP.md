@@ -1841,6 +1841,17 @@ receives and transmits on the ARM (`src/modes`, run by
   ARM's frequency (DCR_PLAY words tagged 2, full scale 4000 Hz, one every
   2 frames) interpolated to 48 kHz for `tx.c`'s FM.
 
+The microphone's samples go through an automatic level before they
+leave (`armlink.c` al_run), as stock's D-STAR has one: stock has no menu
+item for it, MIC GAIN is its only setting. Measured on stock [HW,
+2026-12-31, D-STAR from the USB audio at MIC GAIN 50 %, decoded on the
+PC]: speech 30 dB apart came out 12 dB apart; band-limited noise stepped
+by 34 dB came out 8 dB apart, both edges settled in 80-100 ms, with no
+overshoot and no slow recovery: a fast compressor, not a slow AGC. Ours:
+the power followed 5 ms up and 20 ms down, the gain (Ref / rms)^(3/4) at
+most +14 dB, soft clipping over -6 dBFS. The same speech then decodes
+within 0.5 dB of stock's at 0, -10 and -20 dB (1.5 dB louder at -30).
+
 The rates are the ARM's choice, the word `73 rr mm tt` (48000 / k each):
 `73020602` for every mode. 24 kHz is whole samples a symbol in all of
 them (5 at 4800 symbols/s, 10 at 2400), 8 kHz the vocoders' rate.

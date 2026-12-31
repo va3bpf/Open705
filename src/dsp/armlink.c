@@ -257,11 +257,14 @@ static float fdv_power(void)
 
 const struct rx_machine rx_fdv = { "FreeDV", fdv_reset, fdv_rx, fdv_power };
 
+static void al_start(void);
+
 void link_tx_start(void)
 {
   rates();
   if (d_mic.n != D_TAPS * k_mic)
     dec_set(&d_mic, k_mic);
+  al_start();
   if (k_tx > 1 && h_tx[I_TAPS * k_tx / 2] == 0.0f)
     design(h_tx, I_TAPS * k_tx, CUT / (float)k_tx, (float)k_tx);
   zero(x_tx, I_TAPS);
@@ -283,6 +286,71 @@ static void play(int w);
    level of codec2's own samples. One MIC GAIN then suits all modes. */
 #define DV_MIC 0.25f
 
+/* The automatic level: stock's D-STAR has one (it has no menu item: MIC
+   GAIN is the only setting), so ours has one too, for every digital
+   voice mode, always on. Measured on stock [HW, 2026-12-31, its D-STAR
+   decoded on the PC]: noise stepped by 34 dB came out 8 dB apart, both
+   edges settled in 80-100 ms (four or five vocoder frames), no overshoot
+   on the way up and no slow recovery after the drop: a fast compressor
+   about 4:1, not a slow AGC. Speech 30 dB apart came out 12 dB apart.
+
+   Ours, on the vocoders' samples (8 kHz):
+   - the power followed, 5 ms up and 20 ms down (AL_UP, AL_DOWN; 50 ms
+     left a 15-20 dB hole for 150 ms after a loud sound stopped, which
+     stock does not have);
+   - the gain G0 (Ref / rms)^(3/4), so 4 dB in moves the output 1 dB
+     (Ref -26 dBFS rms; the follower, quicker up than down, reads speech
+     a few dB over its rms, so the output sits under the formula's);
+   - at most AL_MAX: quieter than that the gain stays, so the noise
+     between words is not pulled up further;
+   - peaks over AL_KNEE bent softly under full scale (al_clip).
+   G0 and AL_MAX were set against stock [HW, 2026-12-31, D-STAR, USB
+   audio at MIC GAIN 50 %]. With 3/4 = 1/4 + 1/8 the gain is two square
+   roots of (Ref^2 / power) and a third of the first: no log or exp. */
+#define AL_REF2 0.002512f       /* Ref^2: (10^(-26/20))^2 */
+#define AL_G0 1.884f            /* +5.5 dB at Ref */
+#define AL_MAX 5.012f           /* +14 dB */
+#define AL_UP 0.005f            /* s */
+#define AL_DOWN 0.02f           /* s */
+#define AL_KNEE 0.5f            /* -6 dBFS */
+static float al_pwr = AL_REF2;  /* the power, full scale 1 */
+static float al_up, al_down;    /* its steps, from the rate */
+
+static void al_start(void)
+{
+  float fs = 48000.0f / (float)(k_mic > 1 ? k_mic : 1);
+
+  al_up = 1.0f / (fs * AL_UP);
+  al_down = 1.0f / (fs * AL_DOWN);
+  al_pwr = AL_REF2;             /* as for speech at Ref: no jump at the start */
+}
+
+/* x over AL_KNEE goes towards 1 but never past it */
+static float al_clip(float x)
+{
+  float m = x < 0.0f ? -x : x, over;
+
+  if (m <= AL_KNEE)
+    return x;
+  over = m - AL_KNEE;
+  m = AL_KNEE + over / (1.0f + over * (1.0f / (1.0f - AL_KNEE)));
+  return x < 0.0f ? -m : m;
+}
+
+/* one vocoder sample, full scale 1, in and out */
+static float al_run(float x)
+{
+  float p = x * x, u, q, g;
+
+  al_pwr += (p > al_pwr ? al_up : al_down) * (p - al_pwr);
+  u = AL_REF2 / (al_pwr + 1e-12f);
+  q = sqrt_(sqrt_(u));          /* u^(1/4) */
+  g = AL_G0 * q * sqrt_(q);     /* x u^(1/8): u^(3/8) = (Ref / rms)^(3/4) */
+  if (g > AL_MAX)
+    g = AL_MAX;
+  return al_clip(x * g);
+}
+
 float link_tx(float mic)
 {
   float v;
@@ -290,7 +358,7 @@ float link_tx(float mic)
   rates();
   play(link_play_word);
   if (dec_put(&d_mic, mic * (DV_MIC * 32768.0f), &v))
-    link_out = sample_word(LINK_TAG_MIC, v);
+    link_out = sample_word(LINK_TAG_MIC, 32768.0f * al_run(v * (1.0f / 32768.0f)));
   return y_tx * (LINK_DEV_FULL / 32768.0f);
 }
 
